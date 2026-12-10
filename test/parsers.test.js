@@ -95,6 +95,9 @@ test('macOS df -kP: numeric GB, system volumes and map entries removed', () => {
         '/dev/disk3s6     482797652   2097172 257093324     1%    /System/Volumes/VM',
         '/dev/disk3s5     482797652 212026292 257093324    46%    /System/Volumes/Data',
         'map auto_home            0         0         0   100%    /System/Volumes/Data/home',
+        // Seen on GitHub's macos-latest runner:
+        '/dev/disk7s1          532480    503808     27628    95%    /System/Library/AssetsV2/com_apple_MobileAsset_UAF_Siri_Understanding/purpose_auto/c10e.asset/.AssetData',
+        '/dev/disk9s1        18000000  17000000   1000000    95%    /Library/Developer/CoreSimulator/Volumes/iOS_22A3351',
         '/dev/disk5s1      15625000   7812500   7812500    50%    /Volumes/USB Stick'
     ].join('\n');
     const disks = p.macDisks(df);
