@@ -1,35 +1,27 @@
-# System Health Monitor 🏥
+# System Health Monitor
 
-A lightweight, framework-agnostic Node.js package to monitor server system health (CPU, Memory, Disk, Network) and display it in your frontend application.
+A lightweight, zero-dependency Node.js package that monitors server health (CPU, memory, disk, network) and shows it on a live dashboard you can embed in any frontend.
 
-![System Health Dashboard](https://github.com/srikar045p/health-checker/blob/main/assets/dashboard-preview.jpg)
+![System Health Dashboard](https://raw.githubusercontent.com/srikar045p/health-checker/main/assets/dashboard-preview.jpg)
 
-## 🚀 Features
+## Features
 
-*   **Cross-Platform:** Works on **Windows**, **Linux**, and **macOS**.
-*   **Deep Metrics:** Uses native OS commands (`wmic`, `top`, `df`, `netstat`) for accurate data.
-*   **Framework Agnostic:** Frontend component is pure Vanilla JS — works with **React**, **Angular**, **Vue**, or plain HTML.
-*   **Zero Dependencies (Runtime):** Lightweight backend; Frontend dynamically loads Chart.js from CDN (if not present).
-*   **Real-time:** Live updates with configurable polling intervals.
-*   **Network Monitoring:** Real-time upload/download speeds.
+- **Cross-platform:** Linux (including Alpine), macOS and Windows.
+- **Accurate memory:** "used" excludes reclaimable cache, so it matches what `free` and Task Manager call available.
+- **Safe to embed:** every external command has a timeout, collections never overlap, and the monitor never crashes or holds open your process.
+- **Zero runtime dependencies.** The dashboard loads a pinned Chart.js version with an integrity hash, or a copy you host yourself.
+- **Framework agnostic:** the dashboard is plain JavaScript and works with React, Angular, Vue or plain HTML.
+- **Efficient:** the dashboard downloads only new samples on each poll.
 
-## 📦 Installation
-
-To use this package, install it in your Node.js backend project.
+## Installation
 
 ```bash
 npm install @srikarp/system-health-monitor
 ```
 
-*Note: If you have a separate Frontend project (e.g., a React App created with CRA/Vite that runs on a different server), you should also install it there to get access to the client library.*
+Requires Node.js 18 or later.
 
-## 🛠️ Integration Guide
-
-This package consists of two parts: a **Backend** (to collect data) and a **Frontend** (to visualize it).
-
-### Part 1: Backend Setup (Node.js)
-
-You need to expose an endpoint in your server that the frontend will check.
+## Quick start (Express)
 
 ```javascript
 const express = require('express');
@@ -37,95 +29,115 @@ const monitor = require('@srikarp/system-health-monitor');
 
 const app = express();
 
-// 1. Start monitoring (begins data collection)
+// 1. Start collecting metrics (every 4 seconds by default).
 monitor.start();
 
-// 2. Create the Data Endpoint (Returns JSON)
-app.get('/_system-health', (req, res) => {
-    res.json({
-        data: monitor.getCurrentHealth().data,
-        history: monitor.getHealthHistory(50)
-    });
+// 2. Metrics endpoint. Passing `since` lets the dashboard fetch only new samples.
+app.get('/_system-health', requireAdmin, (req, res) => {
+    res.json(monitor.getHealthResponse({ since: req.query.since }));
 });
 
-// 3. (Optional) Create an Instant Dashboard Page
-// This lets you visit http://localhost:3000/dashboard to see the UI immediately.
-app.get('/dashboard', (req, res) => {
+// 3. Optional: a ready-made dashboard page.
+app.get('/dashboard', requireAdmin, (req, res) => {
     res.send(monitor.getSystemHealthUI('/_system-health'));
 });
 
-app.listen(3000, () => console.log('Server running on port 3000'));
+app.listen(3000);
 ```
 
-### Part 2: Frontend Integration
+> **Security:** the metrics endpoint reveals your hostname, IP and MAC addresses, OS version and process ID. Do not expose it publicly. Put it behind your existing authentication (`requireAdmin` above is your own middleware), or serve it on an internal port.
 
-If you didn't use the "Instant Dashboard" above and want to integrate the graphs into your existing application, follow these steps.
+Run the bundled demo with `npm run demo` and open http://localhost:3000.
 
-#### Option A: Using ES Modules (React, Angular, Vue, Vite)
+## Frontend integration
 
-If you are using a bundler, import the client directly.
+If you are not using the ready-made `/dashboard` page, render the dashboard inside your own app.
+
+### React, Vue, Angular (bundlers)
 
 ```javascript
-// In your React/Vue component file
-import '@srikarp/system-health-monitor/client/system-health-client';
+import SystemHealthClient from '@srikarp/system-health-monitor/client/system-health-client';
 
-// ... inside your component ...
+// React example
 useEffect(() => {
-    // 'SystemHealthClient' is now available globally
-    SystemHealthClient.initMonitor('my-dashboard-container', {
-        apiEndpoint: 'http://localhost:3000/_system-health' // Your backend URL
+    const dashboard = SystemHealthClient.initMonitor('health-dashboard', {
+        apiEndpoint: 'https://api.example.com/_system-health'
     });
+    return () => dashboard && dashboard.destroy();
 }, []);
 ```
 
-#### Option B: Plain HTML / Script Tag
+### Plain HTML
 
-If you are not using a build tool, you need to serve the client script from your backend or copy it to your public folder.
+Serve `client/system-health-client.js` from your backend (or copy it into your public folder):
 
 ```html
-<!-- 1. Create a Container -->
 <div id="health-dashboard"></div>
-
-<!-- 2. Import the Client Script -->
-<!-- Ensure this path points to where you are serving the file -->
 <script src="/path/to/system-health-client.js"></script>
-
-<!-- 3. Initialize -->
 <script>
-    window.addEventListener('load', () => {
-        SystemHealthClient.initMonitor('health-dashboard', {
-            apiEndpoint: '/_system-health'
-        });
-    });
+    SystemHealthClient.initMonitor('health-dashboard', { apiEndpoint: '/_system-health' });
 </script>
 ```
 
-## ⚙️ Configuration
+## Configuration
 
-### Backend: `monitor.start(intervalMs)`
-*   `intervalMs` (number): How often the backend collects metrics in milliseconds. Default: `4000`.
+### Backend: `monitor.start(options)`
 
-### Backend: `monitor.getSystemHealthUI(apiEndpoint)`
-*   Returns a complete HTML string representing the dashboard, pre-wired to the given endpoint. useful for server-side rendering.
+`monitor.start(4000)` still works. All options:
 
-### Frontend: `SystemHealthClient.initMonitor(containerId, options)`
-*   `containerId` (string): The ID of the DOM element to render the dashboard into.
-*   `options` (object):
-    *   `apiEndpoint` (string): The URL of your backend metrics endpoint. Default: `/_system-health`.
-    *   `refreshInterval` (number): Polling frequency in ms. Default: `2000`.
-    *   `chartColors` (object): Custom hex colors for charts (e.g., `{ cpu: '#ff0000' }`).
+| Option | Default | Description |
+| --- | --- | --- |
+| `intervalMs` | `4000` | Time between samples, in ms. |
+| `commandTimeoutMs` | `2500` | Timeout for each OS command. A command that exceeds it is killed and the previous value is reused. |
+| `diskRefreshMs` | `10000` | How often disk usage is re-read. |
+| `historySize` | `1000` | Samples kept in memory. |
+| `memoryAlertPercent` | `90` | Memory usage that raises a warning. |
+| `networkExclude` | loopback, Docker, Kubernetes and VPN interfaces | RegExp of interface names to leave out of network traffic. |
+| `logging` | `false` | `{ dir, retentionDays }` to write one JSON line per sample to `dir/health-YYYY-MM-DD.log`. Files older than `retentionDays` (default 7) are deleted. |
 
-## 📊 Metrics Collected
+Use `monitor.configure(options)` to change options without starting.
 
-| Metric | Windows | Linux | macOS |
+### Backend: reading data
+
+| Method | Returns |
+| --- | --- |
+| `getHealthResponse({ historyLimit = 50, since })` | `{ status, alerts, stale, intervalMs, serverTime, error, data, history }`. `status` is `starting`, `healthy`, `warning` or `stale`. |
+| `getCurrentHealth()` | `{ status, alerts, data }`. `data` is `null` until the first sample. |
+| `getHealthHistory(limit = 50, since)` | Array of samples, newest last. |
+| `getSystemHealthUI(apiEndpoint, clientOptions)` | Complete HTML page with the dashboard. |
+| `stop()` | Stops collecting. |
+
+### Frontend: `SystemHealthClient.initMonitor(target, options)`
+
+`target` is an element id or an element. Returns `{ stop, destroy }`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `apiEndpoint` | `/_system-health` | URL of your metrics endpoint. |
+| `refreshInterval` | `4000` | Polling interval in ms. |
+| `historySize` | `50` | Samples shown in the charts. |
+| `chartJsUrl` | pinned jsDelivr URL | Self-hosted Chart.js 4 URL for offline or strict-CSP sites, or `null` if your page already loads Chart.js. |
+| `chartColors` | | Hex colors, for example `{ cpu: '#ff0000' }`. |
+
+## Metrics collected
+
+| Metric | Linux | macOS | Windows |
 | :--- | :--- | :--- | :--- |
-| **CPU Usage** | `wmic cpu get loadpercentage` | `top` / Node Fallback | Node Fallback |
-| **Memory** | `wmic OS` | `free -m` | Node Fallback |
-| **Disk Usage** | `wmic logicaldisk` | `df -k` | `df -h` |
-| **Network Traffic** | `netstat -e` | `/proc/net/dev` | (Fallback) |
-| **Processes** | Node API | Node API | Node API |
-| **GPU Info** | `wmic path win32_videocontroller` | `lspci` | `system_profiler` |
+| CPU usage (whole system) | `os.cpus()` | `os.cpus()` | `os.cpus()` |
+| Memory | `/proc/meminfo` (MemAvailable) | `vm_stat` | `os` module |
+| Disk usage | `df -kP` + `/proc/self/mounts` | `df -kP` | PowerShell `Get-CimInstance` (WMIC fallback) |
+| Network traffic | `/proc/net/dev` | Not yet (`null`) | `netstat -e` |
+| GPU name | `lspci` (once) | `system_profiler` (once) | PowerShell `Get-CimInstance` (once) |
+| Process, event loop | Node APIs | Node APIs | Node APIs |
 
-## 📄 License
+Memory values are in MB; disk values in GB; network speeds in bytes per second.
+
+Inside Docker or Kubernetes, memory and CPU currently show the host's totals, not the container's limits. Container-aware numbers are planned for v3.0.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+## License
 
 ISC

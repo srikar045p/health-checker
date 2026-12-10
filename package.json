@@ -1,14 +1,48 @@
 {
   "name": "@srikarp/system-health-monitor",
-  "version": "2.2.1",
-  "description": "A package which can be used to display the system health.",
+  "version": "2.3.0",
+  "description": "Zero-dependency system health monitor for Node.js: CPU, memory, disk and network metrics with an embeddable live dashboard.",
   "main": "index.js",
+  "files": [
+    "index.js",
+    "system-health-monitor.js",
+    "lib/",
+    "client/",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js",
     "demo": "node demo/server.js"
   },
+  "keywords": [
+    "health",
+    "health-check",
+    "monitor",
+    "monitoring",
+    "system",
+    "metrics",
+    "cpu",
+    "memory",
+    "disk",
+    "dashboard",
+    "express",
+    "status",
+    "devops"
+  ],
   "author": "srikar p",
   "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/srikar045p/health-checker.git"
+  },
+  "homepage": "https://github.com/srikar045p/health-checker#readme",
+  "bugs": {
+    "url": "https://github.com/srikar045p/health-checker/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "devDependencies": {
     "express": "^4.21.2"
   },

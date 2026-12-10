@@ -1,38 +1,34 @@
 const express = require('express');
 const path = require('path');
-const monitor = require('../index'); // Import the package
+const monitor = require('../index');
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
-// 1. Start the monitor (optional, but needed for history)
+// 1. Start collecting metrics.
 monitor.start();
 
-// 2. Expose the API Endpoint (The "Bridge")
-app.get('/_system-health', async (req, res) => {
-    // We send the latest data + history so the chart looks good immediately
-    const data = {
-        data: monitor.getCurrentHealth().data,
-        history: monitor.getHealthHistory(50)
-    };
-    res.json(data);
+// 2. Metrics endpoint. In production, put this behind authentication:
+//    it reveals hostname, IP addresses and OS details.
+//    `since` lets the dashboard download only new samples.
+app.get('/_system-health', (req, res) => {
+    res.json(monitor.getHealthResponse({ since: req.query.since }));
 });
 
-// 3. (Optional) Serve the Standalone Dashboard UI directly
+// 3. Optional: a ready-made dashboard page.
 app.get('/dashboard', (req, res) => {
     res.send(monitor.getSystemHealthUI('/_system-health'));
 });
 
-// Serve the client library (In a real app, user would bundle this or use a CDN)
+// Serve the client library for the embedded example.
 app.use('/client', express.static(path.join(__dirname, '../client')));
 
-// Serve the demo page
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
 });
 
 app.listen(PORT, () => {
     console.log(`Demo running at http://localhost:${PORT}`);
-    console.log(`- Custom Integration: http://localhost:${PORT}/`);
-    console.log(`- Instant Dashboard:  http://localhost:${PORT}/dashboard`);
+    console.log(`- Embedded dashboard: http://localhost:${PORT}/`);
+    console.log(`- Instant dashboard:  http://localhost:${PORT}/dashboard`);
 });
