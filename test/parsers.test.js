@@ -187,3 +187,12 @@ test('statfs disks agree with df on this machine', { skip: process.platform !== 
         assert.ok(Math.abs(match.total - d.total) <= Math.max(0.01, d.total * 0.01), `${d.mount} total ${d.total} vs ${match.total}`);
     }
 });
+
+test('dedupe: Docker overlay root and a bind mount on the same host disk show once', () => {
+    const rows = [
+        { source: 'overlay', mount: '/', totalKB: 151363000, usedKB: 58650000, availKB: 92696000, usagePercent: 39 },
+        { source: '/dev/root', mount: '/app', totalKB: 151363000, usedKB: 58650000, availKB: 92696000, usagePercent: 39 },
+        { source: '/dev/sdb1', mount: '/data', totalKB: 1000, usedKB: 10, availKB: 990, usagePercent: 1 }
+    ];
+    assert.deepEqual(p.rowsToDisks(rows).map((d) => d.mount), ['/', '/data']);
+});
