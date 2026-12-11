@@ -13,6 +13,11 @@
         refreshInterval: 4000,
         historySize: 50,
         requestTimeout: 10000,
+        // Extra request headers, e.g. { Authorization: 'Bearer <token>' }.
+        headers: null,
+        // fetch() credentials mode. Use 'include' for a dashboard on another
+        // origin that authenticates with cookies or basic auth.
+        credentials: 'same-origin',
         // Set to a self-hosted URL for offline or strict-CSP environments, or to
         // null if your page already loads Chart.js 4.
         chartJsUrl: CHART_JS_URL,
@@ -180,7 +185,10 @@
         var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var abortTimer = controller ? setTimeout(function () { controller.abort(); }, self.config.requestTimeout) : null;
 
-        self.inFlight = fetch(buildUrl(self.config.apiEndpoint, last), controller ? { signal: controller.signal } : undefined)
+        var init = { headers: self.config.headers || {}, credentials: self.config.credentials || 'same-origin' };
+        if (controller) init.signal = controller.signal;
+
+        self.inFlight = fetch(buildUrl(self.config.apiEndpoint, last), init)
             .then(function (res) {
                 if (!res.ok) throw new Error('HTTP ' + res.status);
                 return res.json();
