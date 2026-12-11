@@ -10,7 +10,10 @@ const PORT = process.env.PORT || 3000;
 //
 // `auth: false` is for this local demo only. In a real app use, for example:
 //   auth: { username: 'admin', password: process.env.HEALTH_PASSWORD }
-app.use(monitor.middleware({ auth: false }));
+app.use(monitor.middleware({ auth: false, probes: true }));
+
+// Routes so the request panels have something to show.
+app.get('/api/hello/:name', (req, res) => res.json({ hello: req.params.name }));
 
 // Short link to the ready-made dashboard.
 app.get('/dashboard', (req, res) => res.redirect('/_system-health/dashboard'));

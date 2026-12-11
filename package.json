@@ -1,7 +1,7 @@
 {
   "name": "system-health-checker",
-  "version": "3.0.1",
-  "description": "Health checks, system metrics and a live dashboard for Node.js. Container-aware (Docker, Kubernetes), zero dependencies. A lightweight express-status-monitor alternative with auth, TypeScript types and Windows, macOS and Linux support.",
+  "version": "3.1.0",
+  "description": "Health checks, request metrics, system metrics and a live dashboard for Node.js (Express, Fastify, Koa). Container-aware, zero dependencies, with Kubernetes probes. A drop-in express-status-monitor alternative.",
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
@@ -46,9 +46,10 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js test/middleware.test.js test/cgroup.test.js test/esm.test.mjs",
+    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js test/middleware.test.js test/cgroup.test.js test/requests.test.js test/probes.test.js test/status-monitor.test.js test/esm.test.mjs",
     "demo": "node demo/server.js",
-    "test:types": "tsc -p test/types"
+    "test:types": "tsc -p test/types",
+    "bench": "node bench/overhead.js"
   },
   "keywords": [
     "health-check",
@@ -70,7 +71,14 @@
     "typescript",
     "docker",
     "kubernetes",
-    "cgroup"
+    "cgroup",
+    "readiness",
+    "liveness",
+    "probe",
+    "fastify",
+    "koa",
+    "response-time",
+    "request-metrics"
   ],
   "author": "srikar p",
   "license": "ISC",
@@ -86,9 +94,12 @@
     "node": ">=18"
   },
   "devDependencies": {
+    "@koa/router": "^15.7.1",
     "@types/express": "^4.17.25",
     "@types/node": "^22.20.8",
     "express": "^4.21.2",
+    "fastify": "^5.12.9",
+    "koa": "^3.3.0",
     "typescript": "^5.9.3"
   }
 }

@@ -86,6 +86,10 @@ declare namespace monitor {
         };
         /** Linux container (cgroup) details; null when no memory or CPU limit applies. */
         container: ContainerInfo | null;
+        /** HTTP requests since the previous sample; null when request tracking is not in use. */
+        requests: RequestWindow | null;
+        /** Health check results; null when no checks are configured. */
+        checks: CheckResults | null;
         disk: DiskInfo[];
         network: {
             interfaces: Record<string, NetworkAddress[]>;
@@ -112,8 +116,68 @@ declare namespace monitor {
         oomKillsSinceStart: number | null;
     }
 
+    interface RouteStats {
+        method: string;
+        /** Route template such as "/users/:id", "(unmatched)" or "(other)". */
+        route: string;
+        count: number;
+        errors4xx: number;
+        errors5xx: number;
+        avgMs: number | null;
+        p95Ms: number | null;
+        maxMs: number | null;
+    }
+
+    interface RequestWindow {
+        windowSeconds: number;
+        count: number;
+        perSecond: number;
+        inFlight: number;
+        aborted: number;
+        status: { '2xx': number; '3xx': number; '4xx': number; '5xx': number; other: number };
+        /** Share of requests answered with 5xx, in percent. */
+        errorRate: number;
+        latency: { avgMs: number | null; p50Ms: number | null; p95Ms: number | null; p99Ms: number | null; maxMs: number | null } | null;
+        /** Busiest routes in this window. */
+        routes: RouteStats[];
+        totalSinceStart: number;
+    }
+
+    interface CheckResult {
+        status: 'ok' | 'fail';
+        durationMs: number;
+        error?: string;
+    }
+
+    interface CheckResults {
+        status: 'ok' | 'fail';
+        checkedAt: string;
+        checks: Record<string, CheckResult>;
+    }
+
+    interface Readiness {
+        status: 'ok' | 'fail';
+        reasons: string[];
+        checks: Record<string, CheckResult>;
+        checkedAt: string;
+    }
+
+    /** A health check: throw or return false to fail. */
+    type CheckFunction = () => unknown | Promise<unknown>;
+
+    interface HttpCheck {
+        url: string;
+        /** Status code(s) that count as healthy. Default: any 2xx. */
+        expectStatus?: number | number[];
+        method?: string;
+        headers?: Record<string, string>;
+        timeoutMs?: number;
+    }
+
+    type HealthCheck = CheckFunction | HttpCheck | { check: CheckFunction; timeoutMs?: number };
+
     interface HealthAlert {
-        type: 'memory' | 'oom';
+        type: 'memory' | 'oom' | 'requests' | 'latency' | 'check';
         level: 'warning' | 'critical';
         message: string;
     }
@@ -156,6 +220,16 @@ declare namespace monitor {
         includeNetworkMounts?: boolean;
         /** "auto" (default) uses container limits when present; "host" always reports the machine; "container" prefers cgroup figures. */
         scope?: 'auto' | 'host' | 'container';
+        /** Alert when more than this percent of requests return 5xx. Default 5; null disables. */
+        requestErrorRatePercent?: number | null;
+        /** Alert when the 95th-percentile response time exceeds this, in ms. Default null (off). */
+        requestLatencyP95Ms?: number | null;
+        /** Minimum requests in a window before request alerts apply. Default 20. */
+        requestAlertMinCount?: number;
+        /** Health checks, run on every sample and by the readiness probe. */
+        checks?: Record<string, HealthCheck> | null;
+        /** Timeout for each health check, in ms. Default 2000. */
+        checkTimeoutMs?: number;
         /** Samples kept in memory. Default 1000. */
         historySize?: number;
         /** Memory usage percent that raises a warning. Default 90. */
@@ -192,7 +266,59 @@ declare namespace monitor {
         clientOptions?: SystemHealthClient.ClientOptions;
         /** Start the monitor if it is not running. Default true. */
         autoStart?: boolean;
+        /** Time every request passed on to your routes. Default true. */
+        trackRequests?: boolean;
+        /** Label requests yourself; return a route template, never the raw URL. */
+        routeLabel?: (req: IncomingMessage, res: ServerResponse) => string | null | undefined;
+        /** Liveness and readiness endpoints (/healthz, /readyz). */
+        probes?: boolean | ProbeOptions;
     }
+
+    interface ProbeOptions {
+        /** Default "/healthz". */
+        livenessPath?: string;
+        /** Default "/readyz". */
+        readinessPath?: string;
+        /** Probes are open by default (Kubernetes sends no credentials). */
+        auth?: AuthOption;
+        /** Include check error messages in the readiness response. Default false. */
+        verbose?: boolean;
+        /** Fail readiness above these levels. */
+        thresholds?: { memoryPercent?: number | null; diskPercent?: number | null };
+        /** Reuse check results younger than this, in ms. Default 1000. */
+        cacheMs?: number;
+    }
+
+    /** express-status-monitor compatible configuration. */
+    interface StatusMonitorConfig {
+        title?: string;
+        /** Page path. Default "/status"; "" serves no page (use pageRoute). */
+        path?: string;
+        /** Requests whose path starts with this are not tracked. Default "/admin". */
+        ignoreStartsWith?: string;
+        healthChecks?: Array<{ protocol?: string; host: string; path?: string; port?: string | number }>;
+        chartVisibility?: Partial<Record<'cpu' | 'mem' | 'load' | 'heap' | 'eventLoop' | 'responseTime' | 'rps' | 'statusCodes', boolean>>;
+        /** Optional authentication for the page and its data. */
+        auth?: AuthOption;
+        /** Accepted for compatibility and ignored. */
+        theme?: string;
+        socketPath?: string;
+        websocket?: unknown;
+        port?: number | null;
+        spans?: unknown[];
+        iframe?: boolean;
+    }
+
+    interface StatusMonitorMiddleware extends Middleware {
+        middleware: Middleware;
+        pageRoute: Middleware;
+    }
+
+    /** Fastify plugin (kept loose so Fastify's types are not required). */
+    type FastifyPlugin = (instance: any) => Promise<void>;
+
+    /** Koa middleware (kept loose so Koa's types are not required). */
+    type KoaMiddleware = (ctx: any, next: () => Promise<unknown>) => Promise<void>;
 
     type Middleware = (
         req: IncomingMessage & { query?: Record<string, unknown>; baseUrl?: string },
@@ -239,6 +365,20 @@ declare namespace monitor {
 
         /** Express, Connect or http handler for the JSON endpoint and dashboard. */
         middleware(options: MiddlewareOptions): Middleware;
+        /** Request timing only, for apps that serve the endpoint themselves. */
+        trackRequests(options?: { routeLabel?: MiddlewareOptions['routeLabel'] }): Middleware;
+        /** Fastify plugin: endpoint, dashboard, probes and request timing. */
+        fastify(options: MiddlewareOptions): FastifyPlugin;
+        /** Koa middleware: endpoint, dashboard, probes and request timing. */
+        koa(options: MiddlewareOptions): KoaMiddleware;
+        /** Drop-in replacement for express-status-monitor. */
+        statusMonitor(config?: StatusMonitorConfig): StatusMonitorMiddleware;
+        /** Run health checks now (or reuse a result younger than maxAgeMs). */
+        runChecks(options?: { maxAgeMs?: number }): Promise<CheckResults | null>;
+        /** Set to false while shutting down so readiness probes fail. */
+        setReady(ready?: boolean): this;
+        readonly ready: boolean;
+        getReadiness(options?: { maxAgeMs?: number; thresholds?: ProbeOptions['thresholds'] }): Promise<Readiness>;
         /** A complete HTML dashboard page. */
         getSystemHealthUI(apiEndpoint?: string, clientOptions?: SystemHealthClient.ClientOptions): string;
     }

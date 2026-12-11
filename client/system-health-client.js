@@ -22,6 +22,10 @@
         // null if your page already loads Chart.js 4.
         chartJsUrl: CHART_JS_URL,
         chartJsIntegrity: CHART_JS_INTEGRITY,
+        // Dashboard heading.
+        title: 'System Health',
+        // Hide panels: { cpu: false, memory: false, network: false, info: false, requests: false, checks: false, disk: false }
+        panels: {},
         chartColors: {
             cpu: '#2ecc71',
             memory: '#3498db',
@@ -100,21 +104,29 @@
     var CARD = 'background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); display: flex; flex-direction: column;';
     var HEADING = 'margin: 0 0 15px 0; font-size: 1.3em; color: #555; border-bottom: 1px solid #eee; padding-bottom: 10px;';
 
-    function template() {
+    function template(title) {
         return '' +
             '<div style="font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif; padding: 25px; background: #f4f6f8; border-radius: 12px;">' +
                 '<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 25px;">' +
-                    '<h2 style="margin: 0; color: #2c3e50; font-size: 1.8em;">System Health</h2>' +
+                    '<h2 style="margin: 0; color: #2c3e50; font-size: 1.8em;">' + escapeHtml(title) + '</h2>' +
                     '<span data-shm="status" style="padding: 8px 15px; border-radius: 6px; background: #ddd; font-size: 1em; font-weight: 600;">Connecting...</span>' +
                 '</div>' +
                 '<div data-shm="alerts" style="display: none; margin-bottom: 20px; padding: 12px 16px; border-radius: 8px; background: #fdecea; color: #922; font-weight: 600;"></div>' +
                 '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr)); gap: 30px;">' +
-                    '<div style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">CPU Usage (%)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="cpu-chart"></canvas></div></div>' +
-                    '<div style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">Memory Used (GB)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="mem-chart"></canvas></div></div>' +
-                    '<div style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">Network Traffic (KB/s)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="net-chart"></canvas>' +
+                    '<div data-shm-panel="cpu" style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">CPU Usage (%)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="cpu-chart"></canvas></div></div>' +
+                    '<div data-shm-panel="memory" style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">Memory Used (GB)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="mem-chart"></canvas></div></div>' +
+                    '<div data-shm-panel="network" style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">Network Traffic (KB/s)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="net-chart"></canvas>' +
                         '<div data-shm="net-unavailable" style="display: none; position: absolute; inset: 0; align-items: center; justify-content: center; color: #888; text-align: center; padding: 20px;">Network traffic is not available on this platform yet.</div></div></div>' +
-                    '<div style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">GPU &amp; System Info</h3><div data-shm="info" style="font-size: 1.1em; line-height: 1.8; color: #333; flex-grow: 1;">Loading...</div></div>' +
-                    '<div style="' + CARD + ' grid-column: 1 / -1;"><h3 style="' + HEADING + '">Disk Usage</h3><div data-shm="disk" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px;">Loading...</div></div>' +
+                    '<div data-shm-panel="info" style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">GPU &amp; System Info</h3><div data-shm="info" style="font-size: 1.1em; line-height: 1.8; color: #333; flex-grow: 1;">Loading...</div></div>' +
+                    '<div data-shm="checks-section" style="' + CARD + ' display: none; grid-column: 1 / -1;"><h3 style="' + HEADING + '">Health Checks</h3><div data-shm="checks" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px;"></div></div>' +
+                    '<div data-shm="requests-section" style="display: none; grid-column: 1 / -1;">' +
+                        '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr)); gap: 30px;">' +
+                            '<div style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">Requests per Second</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="rps-chart"></canvas></div></div>' +
+                            '<div style="' + CARD + ' min-height: 400px;"><h3 style="' + HEADING + '">Response Time (ms)</h3><div style="flex-grow: 1; position: relative;"><canvas data-shm="latency-chart"></canvas></div></div>' +
+                            '<div style="' + CARD + ' grid-column: 1 / -1;"><h3 style="' + HEADING + '">Top Routes <span data-shm="routes-note" style="font-size: 0.7em; color: #999; font-weight: normal;"></span></h3><div data-shm="routes" style="overflow-x: auto;">No requests yet.</div></div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div data-shm-panel="disk" style="' + CARD + ' grid-column: 1 / -1;"><h3 style="' + HEADING + '">Disk Usage</h3><div data-shm="disk" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px;">Loading...</div></div>' +
                 '</div>' +
             '</div>';
     }
@@ -135,7 +147,9 @@
 
     Instance.prototype.render = function (Chart) {
         if (this.destroyed) return;
-        this.container.innerHTML = template();
+        this.container.innerHTML = template(this.config.title);
+        this.applyPanels();
+        this.Chart = Chart;
         var config = this.config;
         var common = {
             responsive: true,
@@ -237,6 +251,8 @@
         this.renderInfo(metrics);
         this.renderDisks(metrics.disk);
         this.renderCharts(metrics);
+        this.renderRequests();
+        this.renderChecks(metrics);
     };
 
     Instance.prototype.renderInfo = function (metrics) {
@@ -331,6 +347,157 @@
         }
     };
 
+    // Aggregate per-route figures across the windows in the visible history.
+    function aggregateRoutes(history) {
+        var byKey = {};
+        history.forEach(function (h) {
+            var routes = (h.requests && h.requests.routes) || [];
+            routes.forEach(function (r) {
+                var key = r.method + ' ' + r.route;
+                var a = byKey[key] || (byKey[key] = { method: r.method, route: r.route, count: 0, errors4xx: 0, errors5xx: 0, totalMs: 0, maxMs: 0, worstP95: 0 });
+                a.count += r.count;
+                a.errors4xx += r.errors4xx;
+                a.errors5xx += r.errors5xx;
+                a.totalMs += (r.avgMs || 0) * r.count;
+                a.maxMs = Math.max(a.maxMs, r.maxMs || 0);
+                a.worstP95 = Math.max(a.worstP95, r.p95Ms || 0);
+            });
+        });
+        return Object.keys(byKey).map(function (k) { return byKey[k]; })
+            .sort(function (a, b) { return b.count - a.count; })
+            .slice(0, 15);
+    }
+
+    Instance.prototype.renderRequests = function () {
+        var history = this.history;
+        var tracked = history.some(function (h) { return h.requests; });
+        var section = this.el('requests-section');
+        if (!section) return;
+        section.style.display = tracked && this.panelOn('requests') ? 'block' : 'none';
+        if (!tracked || !this.Chart || !this.panelOn('requests')) return;
+
+        var config = this.config;
+        var Chart = this.Chart;
+        var line = function (label, color) {
+            return { label: label, data: [], borderColor: color, backgroundColor: addAlpha(color, 0.1), tension: 0.3, fill: false, spanGaps: false };
+        };
+        var options = {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            plugins: { legend: { labels: { font: { size: 14 } } } },
+            scales: { y: { beginAtZero: true } }
+        };
+        // Created on first use: Chart.js cannot size a canvas while it is hidden.
+        if (!this.charts.rps) {
+            this.charts.rps = new Chart(this.el('rps-chart').getContext('2d'), {
+                type: 'line',
+                data: { labels: [], datasets: [line('2xx / 3xx', '#27ae60'), line('4xx', '#e67e22'), line('5xx', '#e74c3c')] },
+                options: options
+            });
+        }
+        if (!this.charts.latency) {
+            this.charts.latency = new Chart(this.el('latency-chart').getContext('2d'), {
+                type: 'line',
+                data: { labels: [], datasets: [line('p50', config.chartColors.cpu), line('p95', '#e67e22'), line('p99', '#e74c3c')] },
+                options: options
+            });
+        }
+
+        var labels = history.map(function (h) { return new Date(h.timestamp).toLocaleTimeString(); });
+        var perSec = function (h, keys) {
+            var r = h.requests;
+            if (!r || !r.windowSeconds) return null;
+            var n = 0;
+            keys.forEach(function (k) { n += (r.status && r.status[k]) || 0; });
+            return Math.round((n / r.windowSeconds) * 10) / 10;
+        };
+        var lat = function (h, key) { return h.requests && h.requests.latency ? h.requests.latency[key] : null; };
+
+        this.charts.rps.data.labels = labels;
+        this.charts.rps.data.datasets[0].data = history.map(function (h) { return perSec(h, ['2xx', '3xx']); });
+        this.charts.rps.data.datasets[1].data = history.map(function (h) { return perSec(h, ['4xx']); });
+        this.charts.rps.data.datasets[2].data = history.map(function (h) { return perSec(h, ['5xx']); });
+        this.charts.rps.update('none');
+
+        this.charts.latency.data.labels = labels;
+        this.charts.latency.data.datasets[0].data = history.map(function (h) { return lat(h, 'p50Ms'); });
+        this.charts.latency.data.datasets[1].data = history.map(function (h) { return lat(h, 'p95Ms'); });
+        this.charts.latency.data.datasets[2].data = history.map(function (h) { return lat(h, 'p99Ms'); });
+        this.charts.latency.update('none');
+
+        var routesEl = this.el('routes');
+        var note = this.el('routes-note');
+        var routes = aggregateRoutes(history);
+        if (note) note.textContent = history.length ? '(last ' + history.length + ' samples)' : '';
+        if (!routesEl) return;
+        if (!routes.length) {
+            routesEl.textContent = 'No requests in this period.';
+            return;
+        }
+        var th = 'text-align: left; padding: 8px 12px; border-bottom: 2px solid #eee; color: #555; white-space: nowrap;';
+        var td = 'padding: 8px 12px; border-bottom: 1px solid #f0f0f0; white-space: nowrap;';
+        var num = td + ' text-align: right;';
+        routesEl.innerHTML =
+            '<table style="width: 100%; border-collapse: collapse; font-size: 0.95em;">' +
+            '<thead><tr>' +
+                '<th style="' + th + '">Route</th>' +
+                '<th style="' + th + ' text-align: right;">Requests</th>' +
+                '<th style="' + th + ' text-align: right;">4xx</th>' +
+                '<th style="' + th + ' text-align: right;">5xx</th>' +
+                '<th style="' + th + ' text-align: right;">Avg (ms)</th>' +
+                '<th style="' + th + ' text-align: right;">Worst p95 (ms)</th>' +
+                '<th style="' + th + ' text-align: right;">Max (ms)</th>' +
+            '</tr></thead><tbody>' +
+            routes.map(function (r) {
+                var avg = r.count ? Math.round((r.totalMs / r.count) * 10) / 10 : 0;
+                return '<tr>' +
+                    '<td style="' + td + ' font-family: monospace;"><strong>' + escapeHtml(r.method) + '</strong> ' + escapeHtml(r.route) + '</td>' +
+                    '<td style="' + num + '">' + r.count + '</td>' +
+                    '<td style="' + num + (r.errors4xx ? ' color: #e67e22;' : '') + '">' + r.errors4xx + '</td>' +
+                    '<td style="' + num + (r.errors5xx ? ' color: #e74c3c; font-weight: 600;' : '') + '">' + r.errors5xx + '</td>' +
+                    '<td style="' + num + '">' + avg + '</td>' +
+                    '<td style="' + num + '">' + r.worstP95 + '</td>' +
+                    '<td style="' + num + '">' + r.maxMs + '</td>' +
+                '</tr>';
+            }).join('') +
+            '</tbody></table>';
+    };
+
+    Instance.prototype.applyPanels = function () {
+        var panels = this.config.panels || {};
+        var self = this;
+        Object.keys(panels).forEach(function (name) {
+            if (panels[name] !== false) return;
+            var el = self.container.querySelector('[data-shm-panel="' + name + '"]');
+            if (el) el.style.display = 'none';
+        });
+    };
+
+    Instance.prototype.panelOn = function (name) {
+        return !this.config.panels || this.config.panels[name] !== false;
+    };
+
+    Instance.prototype.renderChecks = function (metrics) {
+        var section = this.el('checks-section');
+        var list = this.el('checks');
+        if (!section || !list) return;
+        var result = metrics.checks;
+        if (!this.panelOn('checks') || !result || !result.checks || !Object.keys(result.checks).length) {
+            section.style.display = 'none';
+            return;
+        }
+        section.style.display = 'flex';
+        list.innerHTML = Object.keys(result.checks).map(function (name) {
+            var c = result.checks[name];
+            var ok = c.status === 'ok';
+            return '<div style="padding: 12px 14px; border-radius: 8px; border: 1px solid ' + (ok ? '#d4efdf' : '#f5c6cb') + '; background: ' + (ok ? '#f4fbf7' : '#fdecea') + ';">' +
+                '<div style="display: flex; justify-content: space-between; gap: 8px;"><strong>' + escapeHtml(name) + '</strong>' +
+                '<span style="font-weight: 600; color: ' + (ok ? '#27ae60' : '#c0392b') + ';">' + (ok ? 'OK' : 'FAILING') + '</span></div>' +
+                '<div style="margin-top: 6px; font-size: 0.9em; color: #777;">' + escapeHtml(c.durationMs) + ' ms' +
+                (c.error ? ' &middot; ' + escapeHtml(c.error) : '') + '</div>' +
+            '</div>';
+        }).join('');
+    };
+
     Instance.prototype.destroy = function () {
         this.destroyed = true;
         if (this.timer) clearTimeout(this.timer);
@@ -395,7 +562,7 @@
         addAlpha: addAlpha,
 
         // Exposed for unit tests.
-        _internals: { escapeHtml: escapeHtml, mergeHistory: mergeHistory, buildUrl: buildUrl, CHART_JS_URL: CHART_JS_URL }
+        _internals: { escapeHtml: escapeHtml, mergeHistory: mergeHistory, buildUrl: buildUrl, aggregateRoutes: aggregateRoutes, CHART_JS_URL: CHART_JS_URL }
     };
 
     global.SystemHealthClient = SystemHealthClient;

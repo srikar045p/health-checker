@@ -13,7 +13,11 @@ const os = require('os');
 const { performance } = require('perf_hooks');
 const { withTimeout } = require('./lib/run');
 const { DEFAULT_NETWORK_EXCLUDE } = require('./lib/parsers');
-const { createMiddleware } = require('./lib/middleware');
+const { createMiddleware, trackRequest } = require('./lib/middleware');
+const { RequestTracker } = require('./lib/requests');
+const { createFastifyPlugin, createKoaMiddleware } = require('./lib/frameworks');
+const { CheckRunner } = require('./lib/checks');
+const { createStatusMonitor } = require('./lib/status-monitor');
 const cgroup = require('./lib/cgroup');
 
 const windowsMonitor = require('./lib/platform/windows');
@@ -39,6 +43,17 @@ const DEFAULTS = Object.freeze({
     scope: 'auto',
     historySize: 1000,
     memoryAlertPercent: 90,
+    // Request alerts (when request tracking is in use): 5xx share of
+    // requests, and 95th-percentile response time (null = off). Ignored for
+    // windows with fewer than requestAlertMinCount requests.
+    requestErrorRatePercent: 5,
+    requestLatencyP95Ms: null,
+    requestAlertMinCount: 20,
+    // Health checks: { name: async () => {...} | { url, expectStatus } }.
+    // Run on every sample and by the /readyz probe.
+    checks: null,
+    // Timeout for each health check, in ms.
+    checkTimeoutMs: 2000,
     networkExclude: DEFAULT_NETWORK_EXCLUDE,
     // false, or { dir, retentionDays }. Off by default: earlier versions wrote
     // into node_modules with no rotation.
@@ -67,6 +82,8 @@ function cpuTotals() {
 
 // Kept referenced on purpose: callers awaiting a collection expect it to
 // finish. Only the idle timer between scheduled ticks is unref'd (see _tick).
+const escapeTitle = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class SystemHealthMonitor {
@@ -93,6 +110,9 @@ class SystemHealthMonitor {
         this._cgroupLocation = undefined;
         this._prevCgroupCpu = null;
         this._oomBaseline = null;
+        this.requests = new RequestTracker();
+        this.checkRunner = new CheckRunner();
+        this.ready = true;
 
         if (!this.platformMonitor) {
             this.platformMonitor = linuxMonitor;
@@ -106,6 +126,9 @@ class SystemHealthMonitor {
     configure(options = {}) {
         this.options = { ...this.options, ...options };
         this.maxHistorySize = this.options.historySize;
+        if ('checks' in options || 'checkTimeoutMs' in options) {
+            this.checkRunner.configure(this.options.checks, this.options.checkTimeoutMs);
+        }
         return this;
     }
 
@@ -207,14 +230,15 @@ class SystemHealthMonitor {
             ? this._safe('disk', () => pm.getDiskUsage(opts), []).then((v) => { this._diskFetchedAt = Date.now(); return v; })
             : Promise.resolve(this._last.disk);
 
-        const [diskUsage, osMem, osGpu, osInfo, rawNetwork, hostCpuPercent, container] = await Promise.all([
+        const [diskUsage, osMem, osGpu, osInfo, rawNetwork, hostCpuPercent, container, checks] = await Promise.all([
             diskPromise,
             this._safe('memory', () => pm.getMemoryInfo(opts), null),
             this._safe('gpu', () => pm.getGPUInfo(opts), []),
             this._safe('osInfo', () => pm.getOSInfo(opts), {}),
             this._safe('network', () => pm.getNetworkStats(opts), null),
             this.sampleSystemCpu(),
-            this._safe('container', () => this.sampleContainer(), null)
+            this._safe('container', () => this.sampleContainer(), null),
+            this.checkRunner.size ? this.checkRunner.run({ maxAgeMs: 0 }) : Promise.resolve(null)
         ]);
 
         const elu = this.calculateEventLoopUtilization();
@@ -290,6 +314,8 @@ class SystemHealthMonitor {
                 gpu: osGpu
             },
             container: container && (container.memoryLimit !== null || container.cpuLimitCores !== null) ? container : null,
+            requests: this.requests.takeWindow(now),
+            checks,
             disk: diskUsage || [],
             network: {
                 interfaces: this.formatNetworkInterfaces(os.networkInterfaces()),
@@ -441,6 +467,22 @@ class SystemHealthMonitor {
             const where = metrics.memory.scope === 'container' ? 'container memory limit' : 'system memory';
             alerts.push({ type: 'memory', level: 'warning', message: `High ${where}: ${metrics.memory.usagePercent}%` });
         }
+        const req = metrics.requests;
+        if (req && req.count >= this.options.requestAlertMinCount) {
+            if (this.options.requestErrorRatePercent !== null && req.errorRate > this.options.requestErrorRatePercent) {
+                alerts.push({ type: 'requests', level: 'warning', message: `High server error rate: ${req.errorRate}% of ${req.count} requests returned 5xx` });
+            }
+            if (this.options.requestLatencyP95Ms !== null && req.latency && req.latency.p95Ms > this.options.requestLatencyP95Ms) {
+                alerts.push({ type: 'latency', level: 'warning', message: `Slow responses: p95 ${req.latency.p95Ms} ms (limit ${this.options.requestLatencyP95Ms} ms)` });
+            }
+        }
+        if (metrics.checks) {
+            for (const [name, c] of Object.entries(metrics.checks.checks)) {
+                if (c.status !== 'ok') {
+                    alerts.push({ type: 'check', level: 'critical', message: `Health check "${name}" is failing${c.error ? `: ${c.error}` : ''}` });
+                }
+            }
+        }
         const oom = metrics.container && metrics.container.oomKillsSinceStart;
         if (oom) {
             alerts.push({
@@ -557,6 +599,92 @@ class SystemHealthMonitor {
     }
 
     /**
+     * Run the configured health checks now (or reuse a result younger than
+     * maxAgeMs). Returns null when no checks are configured.
+     */
+    runChecks({ maxAgeMs = 0 } = {}) {
+        return this.checkRunner.run({ maxAgeMs });
+    }
+
+    /**
+     * Readiness switch. Call setReady(false) when shutting down so /readyz
+     * returns 503 and load balancers stop sending traffic before you exit.
+     */
+    setReady(ready = true) {
+        this.ready = Boolean(ready);
+        return this;
+    }
+
+    /**
+     * Readiness result: not ready while setReady(false), or when a check
+     * fails, or when a configured threshold is exceeded.
+     */
+    async getReadiness({ maxAgeMs = 1000, thresholds = {} } = {}) {
+        const reasons = [];
+        if (!this.ready) reasons.push('shutting down');
+        const checks = await this.runChecks({ maxAgeMs });
+        if (checks && checks.status !== 'ok') reasons.push('checks failing');
+
+        const latest = this.getCurrentHealth().data;
+        if (latest) {
+            if (thresholds.memoryPercent !== undefined && thresholds.memoryPercent !== null &&
+                latest.memory.usagePercent !== null && latest.memory.usagePercent > thresholds.memoryPercent) {
+                reasons.push(`memory ${latest.memory.usagePercent}% > ${thresholds.memoryPercent}%`);
+            }
+            if (thresholds.diskPercent !== undefined && thresholds.diskPercent !== null) {
+                const full = (latest.disk || []).filter((d) => d.usagePercent > thresholds.diskPercent);
+                if (full.length) reasons.push(`disk ${full.map((d) => `${d.mount} ${d.usagePercent}%`).join(', ')} > ${thresholds.diskPercent}%`);
+            }
+        }
+        return {
+            status: reasons.length ? 'fail' : 'ok',
+            reasons,
+            checks: checks ? checks.checks : {},
+            checkedAt: checks ? checks.checkedAt : new Date().toISOString()
+        };
+    }
+
+    /**
+     * Drop-in replacement for express-status-monitor:
+     *   app.use(monitor.statusMonitor());          // page at /status
+     * Accepts express-status-monitor's config, plus `auth`.
+     */
+    statusMonitor(config = {}) {
+        return createStatusMonitor(this, config);
+    }
+
+    /**
+     * Fastify plugin: endpoint, dashboard and request timing.
+     *   fastify.register(monitor.fastify({ auth: { username: 'admin', password } }));
+     */
+    fastify(options = {}) {
+        return createFastifyPlugin(this, options);
+    }
+
+    /**
+     * Koa middleware: endpoint, dashboard and request timing. Use before your router.
+     *   app.use(monitor.koa({ auth: { token: process.env.HEALTH_TOKEN } }));
+     */
+    koa(options = {}) {
+        return createKoaMiddleware(this, options);
+    }
+
+    /**
+     * Request timing only, for apps that serve the metrics endpoint
+     * themselves. Mount before your routes:
+     *
+     *   app.use(monitor.trackRequests());
+     */
+    trackRequests({ routeLabel } = {}) {
+        const tracker = this.requests;
+        tracker.enable();
+        return function systemHealthRequestTracker(req, res, next) {
+            trackRequest(tracker, req, res, routeLabel);
+            if (typeof next === 'function') next();
+        };
+    }
+
+    /**
      * A complete HTML page with the client embedded.
      * @param {string} apiEndpoint  where getHealthResponse() is served
      * @param {object} [clientOptions]  passed to SystemHealthClient.initMonitor
@@ -580,7 +708,7 @@ class SystemHealthMonitor {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>System Health Dashboard</title>
+    <title>${escapeTitle(clientOptions.title || 'System Health Dashboard')}</title>
 </head>
 <body style="margin: 0; background: #f4f6f8; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
     <div style="max-width: 1400px; margin: 0 auto; padding: 20px;">

@@ -14,3 +14,5 @@ Legacy.stop();
 
 // @ts-expect-error credentials must be a fetch credentials mode
 SystemHealthClient.initMonitor('health', { credentials: 'always' });
+
+SystemHealthClient.initMonitor('x', { title: 'API', panels: { memory: false } });

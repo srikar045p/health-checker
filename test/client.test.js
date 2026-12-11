@@ -32,3 +32,19 @@ test('buildUrl adds since correctly with and without an existing query string', 
 test('Chart.js is pinned to an exact version', () => {
     assert.match(CHART_JS_URL, /chart\.js@\d+\.\d+\.\d+\//);
 });
+
+test('aggregateRoutes merges windows: sums counts, weighted average, worst p95', () => {
+    const { aggregateRoutes } = client._internals;
+    const history = [
+        { requests: { routes: [{ method: 'GET', route: '/a', count: 10, errors4xx: 1, errors5xx: 0, avgMs: 10, p95Ms: 20, maxMs: 30 }] } },
+        { requests: null },
+        { requests: { routes: [{ method: 'GET', route: '/a', count: 30, errors4xx: 0, errors5xx: 2, avgMs: 20, p95Ms: 50, maxMs: 60 }] } }
+    ];
+    const [a] = aggregateRoutes(history);
+    assert.equal(a.count, 40);
+    assert.equal(a.errors4xx, 1);
+    assert.equal(a.errors5xx, 2);
+    assert.equal(a.totalMs / a.count, 17.5);
+    assert.equal(a.worstP95, 50);
+    assert.equal(a.maxMs, 60);
+});
