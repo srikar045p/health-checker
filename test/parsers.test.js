@@ -181,11 +181,15 @@ test('statfs disks agree with df on this machine', { skip: process.platform !== 
     const linux = new (require('../lib/platform/linux').LinuxMonitor)();
     const viaStatfs = await linux.getDiskUsage({ timeoutMs: 2500 });
     const viaDf = p.linuxDisks(execFileSync('df', ['-kP']).toString(), fsMod.readFileSync('/proc/self/mounts', 'utf8'));
-    for (const d of viaStatfs) {
+    // The two lists can legitimately differ in which duplicate path they keep
+    // (for example inside Docker), so compare the mounts both report.
+    const common = viaStatfs.filter((d) => viaDf.some((x) => x.mount === d.mount));
+    assert.ok(common.length > 0, 'statfs and df share at least one mount');
+    for (const d of common) {
         const match = viaDf.find((x) => x.mount === d.mount);
-        assert.ok(match, `${d.mount} missing from df`);
         assert.ok(Math.abs(match.total - d.total) <= Math.max(0.01, d.total * 0.01), `${d.mount} total ${d.total} vs ${match.total}`);
     }
+    assert.ok(!viaStatfs.some((d) => ['/etc/hosts', '/etc/hostname', '/etc/resolv.conf'].includes(d.mount)), 'file bind mounts are not disks');
 });
 
 test('dedupe: Docker overlay root and a bind mount on the same host disk show once', () => {
@@ -195,4 +199,20 @@ test('dedupe: Docker overlay root and a bind mount on the same host disk show on
         { source: '/dev/sdb1', mount: '/data', totalKB: 1000, usedKB: 10, availKB: 990, usagePercent: 1 }
     ];
     assert.deepEqual(p.rowsToDisks(rows).map((d) => d.mount), ['/', '/data']);
+});
+
+test('dedupe: same disk read a moment apart (a few writes in between) shows once', () => {
+    const rows = [
+        { source: 'overlay', mount: '/', totalKB: 151363000, usedKB: 58650000, availKB: 92696000, usagePercent: 39 },
+        { source: '/dev/root', mount: '/etc/hosts', totalKB: 151363000, usedKB: 58652048, availKB: 92693952, usagePercent: 39 }
+    ];
+    assert.deepEqual(p.rowsToDisks(rows).map((d) => d.mount), ['/']);
+});
+
+test('dedupe: two different disks of the same size stay separate', () => {
+    const rows = [
+        { source: '/dev/sdb1', mount: '/data1', totalKB: 976000000, usedKB: 100000000, availKB: 876000000, usagePercent: 11 },
+        { source: '/dev/sdc1', mount: '/data2', totalKB: 976000000, usedKB: 500000000, availKB: 476000000, usagePercent: 52 }
+    ];
+    assert.deepEqual(p.rowsToDisks(rows).map((d) => d.mount), ['/data1', '/data2']);
 });
