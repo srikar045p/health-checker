@@ -14,6 +14,7 @@ const { performance } = require('perf_hooks');
 const { withTimeout } = require('./lib/run');
 const { DEFAULT_NETWORK_EXCLUDE } = require('./lib/parsers');
 const { createMiddleware } = require('./lib/middleware');
+const cgroup = require('./lib/cgroup');
 
 const windowsMonitor = require('./lib/platform/windows');
 const linuxMonitor = require('./lib/platform/linux');
@@ -27,8 +28,15 @@ const DEFAULTS = Object.freeze({
     // Per-command timeout. A command that exceeds it is killed and the
     // previous value is reused, so one hung tool cannot stall collection.
     commandTimeoutMs: 2500,
-    // Disk usage changes slowly and `df` is the only per-tick process on Linux.
+    // Disk usage changes slowly; re-read it this often.
     diskRefreshMs: 10000,
+    // Include NFS, SMB and other remote mounts in the disk list (Linux). Off by
+    // default: a hung remote mount can stall the reading.
+    includeNetworkMounts: false,
+    // Memory and CPU figures: 'auto' uses container (cgroup) limits when the
+    // process has them, 'host' always reports the whole machine, 'container'
+    // prefers cgroup figures whenever they can be read.
+    scope: 'auto',
     historySize: 1000,
     memoryAlertPercent: 90,
     networkExclude: DEFAULT_NETWORK_EXCLUDE,
@@ -82,6 +90,9 @@ class SystemHealthMonitor {
         this._lastNetworkTime = null;
         this._lastPruneDay = null;
         this._clientScript = null;
+        this._cgroupLocation = undefined;
+        this._prevCgroupCpu = null;
+        this._oomBaseline = null;
 
         if (!this.platformMonitor) {
             this.platformMonitor = linuxMonitor;
@@ -184,7 +195,11 @@ class SystemHealthMonitor {
 
     async getDetailedHealthMetrics() {
         const pm = this.platformMonitor;
-        const opts = { timeoutMs: this.options.commandTimeoutMs, networkExclude: this.options.networkExclude };
+        const opts = {
+            timeoutMs: this.options.commandTimeoutMs,
+            networkExclude: this.options.networkExclude,
+            includeNetworkMounts: this.options.includeNetworkMounts
+        };
         const now = Date.now();
 
         const diskDue = now - this._diskFetchedAt >= this.options.diskRefreshMs || !('disk' in this._last);
@@ -192,13 +207,14 @@ class SystemHealthMonitor {
             ? this._safe('disk', () => pm.getDiskUsage(opts), []).then((v) => { this._diskFetchedAt = Date.now(); return v; })
             : Promise.resolve(this._last.disk);
 
-        const [diskUsage, osMem, osGpu, osInfo, rawNetwork, cpuPercent] = await Promise.all([
+        const [diskUsage, osMem, osGpu, osInfo, rawNetwork, hostCpuPercent, container] = await Promise.all([
             diskPromise,
             this._safe('memory', () => pm.getMemoryInfo(opts), null),
             this._safe('gpu', () => pm.getGPUInfo(opts), []),
             this._safe('osInfo', () => pm.getOSInfo(opts), {}),
             this._safe('network', () => pm.getNetworkStats(opts), null),
-            this.sampleSystemCpu()
+            this.sampleSystemCpu(),
+            this._safe('container', () => this.sampleContainer(), null)
         ]);
 
         const elu = this.calculateEventLoopUtilization();
@@ -207,11 +223,31 @@ class SystemHealthMonitor {
         const systemUptime = os.uptime();
         const cpus = os.cpus();
 
-        // System memory, in MB. "used" excludes reclaimable cache.
-        const total = osMem && osMem.total ? osMem.total : Math.round(os.totalmem() / 1024 / 1024);
-        const free = osMem ? osMem.free : Math.round(os.freemem() / 1024 / 1024);
-        const available = osMem ? osMem.available : free;
-        const used = Math.max(0, total - available);
+        // Host memory, in MB. "used" excludes reclaimable cache.
+        const hostTotal = osMem && osMem.total ? osMem.total : Math.round(os.totalmem() / 1024 / 1024);
+        const hostFree = osMem ? osMem.free : Math.round(os.freemem() / 1024 / 1024);
+        const hostAvailable = osMem ? osMem.available : hostFree;
+        const hostUsed = Math.max(0, hostTotal - hostAvailable);
+        const host = {
+            total: hostTotal,
+            available: hostAvailable,
+            used: hostUsed,
+            usagePercent: hostTotal ? Math.round((hostUsed / hostTotal) * 100) : null
+        };
+
+        // In a container with a memory limit, the limit is the real budget:
+        // the OOM killer acts on it, not on the host's free memory.
+        const scope = this.options.scope;
+        const useContainerMemory = scope !== 'host' && container && container.memoryLimit !== null &&
+            (scope === 'container' || container.memoryLimit < hostTotal);
+        const total = useContainerMemory ? container.memoryLimit : hostTotal;
+        const used = useContainerMemory ? container.memoryUsed : hostUsed;
+        const available = useContainerMemory ? Math.max(0, total - used) : hostAvailable;
+        const free = useContainerMemory ? Math.max(0, total - container.memoryUsage) : hostFree;
+
+        const useContainerCpu = scope !== 'host' && container && container.cpuPercent !== null &&
+            (scope === 'container' || container.cpuLimitCores !== null);
+        const cpuPercent = useContainerCpu ? container.cpuPercent : hostCpuPercent;
 
         return {
             process: {
@@ -223,7 +259,7 @@ class SystemHealthMonitor {
                 arch: process.arch,
                 activeHandles: typeof process.getActiveResourcesInfo === 'function'
                     ? process.getActiveResourcesInfo().length
-                    : 0,
+                    : null,
                 eventLoopUtilization: { percent: elu.percent }
             },
             memory: {
@@ -234,7 +270,9 @@ class SystemHealthMonitor {
                 systemFree: free,
                 systemAvailable: available,
                 systemUsed: used,
-                usagePercent: total ? Math.round((used / total) * 100) : null
+                usagePercent: total ? Math.round((used / total) * 100) : null,
+                scope: useContainerMemory ? 'container' : 'host',
+                host
             },
             system: {
                 uptime: systemUptime,
@@ -243,11 +281,15 @@ class SystemHealthMonitor {
                 cpuCount: cpus.length,
                 cpuModel: (cpus[0] && cpus[0].model) || 'Unknown',
                 cpuPercent,
+                cpuScope: useContainerCpu ? 'container' : 'host',
+                cpuLimitCores: container ? container.cpuLimitCores : null,
+                hostCpuPercent,
                 hostname: os.hostname(),
                 platform: os.platform(),
                 osInfo,
                 gpu: osGpu
             },
+            container: container && (container.memoryLimit !== null || container.cpuLimitCores !== null) ? container : null,
             disk: diskUsage || [],
             network: {
                 interfaces: this.formatNetworkInterfaces(os.networkInterfaces()),
@@ -281,6 +323,51 @@ class SystemHealthMonitor {
     }
 
     /**
+     * Container (cgroup) memory and CPU on Linux. Returns null elsewhere or
+     * when no cgroup files are readable. Memory in MB; CPU as a percentage of
+     * the CPU limit (or of all available cores when there is no limit).
+     */
+    async sampleContainer() {
+        if (process.platform !== 'linux') return null;
+        if (this._cgroupLocation === undefined) this._cgroupLocation = await cgroup.locate();
+        const loc = this._cgroupLocation;
+        if (!loc) return null;
+
+        const [mem, cpuLimitCores, usageMicros] = await Promise.all([
+            cgroup.readMemory(loc),
+            cgroup.readCpuLimit(loc),
+            cgroup.readCpuUsageMicros(loc)
+        ]);
+
+        let cpuPercent = null;
+        const nowMicros = Number(process.hrtime.bigint() / 1000n);
+        if (usageMicros !== null) {
+            const prev = this._prevCgroupCpu;
+            if (prev && nowMicros > prev.wall && usageMicros >= prev.usage) {
+                const cores = cpuLimitCores || (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) || 1;
+                const pct = ((usageMicros - prev.usage) / ((nowMicros - prev.wall) * cores)) * 100;
+                cpuPercent = Math.round(Math.min(100, Math.max(0, pct)) * 10) / 10;
+            }
+            this._prevCgroupCpu = { usage: usageMicros, wall: nowMicros };
+        }
+
+        const mb = (b) => Math.round(b / 1024 / 1024);
+        if (mem && mem.oomKills !== null && this._oomBaseline === null) this._oomBaseline = mem.oomKills;
+        return {
+            cgroupVersion: loc.version,
+            memoryLimit: mem && mem.limitBytes !== null ? mb(mem.limitBytes) : null,
+            memoryUsed: mem ? mb(mem.workingSetBytes) : null,
+            memoryUsage: mem ? mb(mem.usageBytes) : null,
+            cpuLimitCores: cpuLimitCores !== null ? Math.round(cpuLimitCores * 100) / 100 : null,
+            cpuPercent,
+            oomKills: mem ? mem.oomKills : null,
+            oomKillsSinceStart: mem && mem.oomKills !== null && this._oomBaseline !== null
+                ? Math.max(0, mem.oomKills - this._oomBaseline)
+                : null
+        };
+    }
+
+    /**
      * Whole-system CPU usage (all cores, all processes) from os.cpus() tick
      * counters. Works the same on Linux, macOS and Windows without spawning
      * a process. The first call takes a short 200 ms sample.
@@ -305,10 +392,10 @@ class SystemHealthMonitor {
 
     calculateEventLoopUtilization() {
         const elu = performance.eventLoopUtilization;
-        if (typeof elu !== 'function') return { percent: 0 };
+        if (typeof elu !== 'function') return { percent: null };
         if (!this._prevElu) {
             this._prevElu = elu();
-            return { percent: 0 };
+            return { percent: null };
         }
         const current = elu();
         const delta = elu(current, this._prevElu);
@@ -351,7 +438,16 @@ class SystemHealthMonitor {
         const alerts = [];
         const threshold = this.options.memoryAlertPercent;
         if (metrics.memory.usagePercent !== null && metrics.memory.usagePercent > threshold) {
-            alerts.push({ type: 'memory', level: 'warning', message: `High system memory: ${metrics.memory.usagePercent}%` });
+            const where = metrics.memory.scope === 'container' ? 'container memory limit' : 'system memory';
+            alerts.push({ type: 'memory', level: 'warning', message: `High ${where}: ${metrics.memory.usagePercent}%` });
+        }
+        const oom = metrics.container && metrics.container.oomKillsSinceStart;
+        if (oom) {
+            alerts.push({
+                type: 'oom',
+                level: 'critical',
+                message: `Out-of-memory kills in this container since monitoring started: ${oom}`
+            });
         }
         this.alerts = alerts;
     }
@@ -513,6 +609,18 @@ SystemHealthMonitor.CHART_JS_INTEGRITY = CHART_JS_INTEGRITY;
 
 // Singleton export (unchanged public API). The class is also exposed for tests
 // and for anyone who needs more than one monitor.
+/**
+ * Create an independent monitor (not started). Prefer this over the shared
+ * default instance in libraries, tests and apps that need several monitors.
+ *
+ *   const { createMonitor } = require('system-health-checker');
+ *   const monitor = createMonitor({ intervalMs: 2000 }).start();
+ */
+function createMonitor(options = {}) {
+    return new SystemHealthMonitor().configure(options);
+}
+
 const monitor = new SystemHealthMonitor();
 monitor.SystemHealthMonitor = SystemHealthMonitor;
+monitor.createMonitor = createMonitor;
 module.exports = monitor;

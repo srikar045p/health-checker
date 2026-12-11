@@ -41,10 +41,16 @@ declare namespace monitor {
             version: string;
             platform: NodeJS.Platform;
             arch: string;
-            activeHandles: number;
-            eventLoopUtilization: { percent: number };
+            /** null when the Node.js version cannot report it. */
+            activeHandles: number | null;
+            /** null on the first sample. */
+            eventLoopUtilization: { percent: number | null };
         };
-        /** All values in MB except usagePercent. */
+        /**
+         * All values in MB except usagePercent. In a container with a memory
+         * limit (scope "container"), system* figures are relative to the limit
+         * and "used" is the working set; host figures are in `host`.
+         */
         memory: {
             heapUsed: number;
             heapTotal: number;
@@ -56,6 +62,9 @@ declare namespace monitor {
             /** systemTotal - systemAvailable. */
             systemUsed: number;
             usagePercent: number | null;
+            scope: MetricScope;
+            /** The whole machine, regardless of scope. */
+            host: { total: number; available: number; used: number; usagePercent: number | null };
         };
         system: {
             uptime: number;
@@ -63,13 +72,20 @@ declare namespace monitor {
             loadAverage: number[];
             cpuCount: number;
             cpuModel: string;
-            /** Whole-system CPU usage, 0-100. */
+            /** CPU usage 0-100: of the container's CPU limit when cpuScope is "container", else of the whole machine. */
             cpuPercent: number | null;
+            cpuScope: MetricScope;
+            /** CPU limit in cores (e.g. 1.5), or null when unlimited or not in a container. */
+            cpuLimitCores: number | null;
+            /** Whole-machine CPU usage 0-100, regardless of scope. */
+            hostCpuPercent: number | null;
             hostname: string;
             platform: NodeJS.Platform;
             osInfo: { raw?: string; [key: string]: string | undefined };
             gpu: string[];
         };
+        /** Linux container (cgroup) details; null when no memory or CPU limit applies. */
+        container: ContainerInfo | null;
         disk: DiskInfo[];
         network: {
             interfaces: Record<string, NetworkAddress[]>;
@@ -78,9 +94,27 @@ declare namespace monitor {
         };
     }
 
+    type MetricScope = 'host' | 'container';
+
+    interface ContainerInfo {
+        cgroupVersion: 1 | 2;
+        /** MB, or null when there is no memory limit. */
+        memoryLimit: number | null;
+        /** Working set in MB (usage minus reclaimable file cache). */
+        memoryUsed: number | null;
+        /** Raw cgroup memory usage in MB, including cache. */
+        memoryUsage: number | null;
+        cpuLimitCores: number | null;
+        /** CPU usage 0-100 of the limit (or of all cores when unlimited). */
+        cpuPercent: number | null;
+        /** OOM kills recorded by the kernel for this cgroup. */
+        oomKills: number | null;
+        oomKillsSinceStart: number | null;
+    }
+
     interface HealthAlert {
-        type: 'memory';
-        level: 'warning';
+        type: 'memory' | 'oom';
+        level: 'warning' | 'critical';
         message: string;
     }
 
@@ -118,6 +152,10 @@ declare namespace monitor {
         commandTimeoutMs?: number;
         /** How often disk usage is re-read, in ms. Default 10000. */
         diskRefreshMs?: number;
+        /** Include NFS, SMB and other remote mounts in the disk list (Linux). Default false. */
+        includeNetworkMounts?: boolean;
+        /** "auto" (default) uses container limits when present; "host" always reports the machine; "container" prefers cgroup figures. */
+        scope?: 'auto' | 'host' | 'container';
         /** Samples kept in memory. Default 1000. */
         historySize?: number;
         /** Memory usage percent that raises a warning. Default 90. */
@@ -178,6 +216,8 @@ declare namespace monitor {
     interface SystemHealthMonitor {
         /** The class, for creating more than one monitor. */
         SystemHealthMonitor: SystemHealthMonitorConstructor;
+        /** Create an independent monitor (not started). */
+        createMonitor(options?: MonitorOptions): SystemHealthMonitor;
         readonly options: Required<MonitorOptions>;
         readonly healthHistory: HealthSample[];
         readonly alerts: HealthAlert[];

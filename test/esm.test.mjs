@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import monitor, { SystemHealthMonitor } from 'system-health-checker';
+import monitor, { SystemHealthMonitor, createMonitor } from 'system-health-checker';
 import client from 'system-health-checker/client';
 import legacyClient from 'system-health-checker/client/system-health-client';
 
@@ -25,4 +25,10 @@ test('client is importable by its short and its old path', () => {
 
 test('package.json stays importable', () => {
     assert.match(require('system-health-checker/package.json').version, /^\d+\.\d+\.\d+$/);
+});
+
+test('ESM createMonitor export', () => {
+    const m = createMonitor({ intervalMs: 999 });
+    assert.equal(m.options.intervalMs, 999);
+    assert.notEqual(m, monitor);
 });

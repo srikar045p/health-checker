@@ -4,3 +4,4 @@ import monitor from './index.js';
 
 export default monitor;
 export const SystemHealthMonitor = monitor.SystemHealthMonitor;
+export const createMonitor = monitor.createMonitor;

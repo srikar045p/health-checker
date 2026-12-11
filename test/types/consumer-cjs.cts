@@ -34,4 +34,16 @@ monitor.middleware({});
 // @ts-expect-error intervalMs must be a number
 monitor.start({ intervalMs: 'fast' });
 
+const independent = monitor.createMonitor({ scope: 'host', includeNetworkMounts: true });
+const sample = independent.getCurrentHealth().data;
+if (sample) {
+    const scope: 'host' | 'container' = sample.memory.scope;
+    const limit: number | null = sample.container?.memoryLimit ?? null;
+    const hostTotal: number = sample.memory.host.total;
+    const elu: number | null = sample.process.eventLoopUtilization.percent;
+    void scope; void limit; void hostTotal; void elu;
+}
+// @ts-expect-error scope must be auto, host or container
+monitor.createMonitor({ scope: 'pod' });
+
 void status; void cpu; void disks; void interval;
