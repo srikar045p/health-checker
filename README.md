@@ -6,12 +6,13 @@ A lightweight, zero-dependency Node.js package that monitors server health (CPU,
 
 ## Features
 
-- **Cross-platform:** Linux (including Alpine), macOS and Windows.
+- **One line to add:** `app.use(monitor.middleware({ auth }))` serves a JSON endpoint and a dashboard page, with authentication built in.
+- **Cross-platform:** Linux (including Alpine), macOS and Windows, tested on all three in CI.
 - **Accurate memory:** "used" excludes reclaimable cache, so it matches what `free` and Task Manager call available.
-- **Safe to embed:** every external command has a timeout, collections never overlap, and the monitor never crashes or holds open your process.
+- **Safe to embed:** every OS command has a timeout, collections never overlap, and the monitor never crashes or holds open your process.
 - **Zero runtime dependencies.** The dashboard loads a pinned Chart.js version with an integrity hash, or a copy you host yourself.
-- **Framework agnostic:** the dashboard is plain JavaScript and works with React, Angular, Vue or plain HTML.
-- **Efficient:** the dashboard downloads only new samples on each poll.
+- **TypeScript and ESM:** bundled types; works with `require` and `import`.
+- **Framework agnostic:** plain JavaScript dashboard with React and Angular examples.
 
 ## Installation
 
@@ -29,43 +30,99 @@ const monitor = require('@srikarp/system-health-monitor');
 
 const app = express();
 
-// 1. Start collecting metrics (every 4 seconds by default).
-monitor.start();
-
-// 2. Metrics endpoint. Passing `since` lets the dashboard fetch only new samples.
-app.get('/_system-health', requireAdmin, (req, res) => {
-    res.json(monitor.getHealthResponse({ since: req.query.since }));
-});
-
-// 3. Optional: a ready-made dashboard page.
-app.get('/dashboard', requireAdmin, (req, res) => {
-    res.send(monitor.getSystemHealthUI('/_system-health'));
-});
+app.use(monitor.middleware({
+    auth: { username: 'admin', password: process.env.HEALTH_PASSWORD }
+}));
 
 app.listen(3000);
 ```
 
-> **Security:** the metrics endpoint reveals your hostname, IP and MAC addresses, OS version and process ID. Do not expose it publicly. Put it behind your existing authentication (`requireAdmin` above is your own middleware), or serve it on an internal port.
+That's all. Open:
 
-Run the bundled demo with `npm run demo` and open http://localhost:3000.
+- `http://localhost:3000/_system-health/dashboard`: the dashboard (your browser asks for the username and password)
+- `http://localhost:3000/_system-health`: the raw JSON
+
+The middleware starts the monitor, passes every other request on to your routes, and also works with Connect and Node's built-in `http` module.
+
+With ES modules or TypeScript:
+
+```typescript
+import monitor, { type HealthSample } from '@srikarp/system-health-monitor';
+```
+
+### Authentication
+
+The endpoint reveals your hostname, IP and MAC addresses, OS version and process ID, so `auth` is required. Leaving it out is an error at startup.
+
+| `auth` value | Use it for |
+| --- | --- |
+| `{ username, password }` | People opening the dashboard in a browser (HTTP basic auth). |
+| `{ token }` | Scripts and monitoring tools. Send `Authorization: Bearer <token>` or `X-Health-Token: <token>`. |
+| `(req) => boolean \| Promise<boolean>` | Reusing your app's own login, for example `(req) => req.session?.user?.isAdmin`. |
+| `false` | No authentication. Local development only. |
+
+Always serve the dashboard over HTTPS in production: basic auth and tokens are sent with every request.
+
+### Without the middleware
+
+If you prefer your own routes, the building blocks are still available:
+
+```javascript
+monitor.start();
+
+app.get('/_system-health', requireAdmin, (req, res) => {
+    res.json(monitor.getHealthResponse({ since: req.query.since }));
+});
+
+app.get('/dashboard', requireAdmin, (req, res) => {
+    res.send(monitor.getSystemHealthUI('/_system-health'));
+});
+```
 
 ## Frontend integration
 
-If you are not using the ready-made `/dashboard` page, render the dashboard inside your own app.
+To show the dashboard inside your own app instead of the ready-made page:
 
-### React, Vue, Angular (bundlers)
+### React
 
-```javascript
-import SystemHealthClient from '@srikarp/system-health-monitor/client/system-health-client';
+```jsx
+import { useEffect, useRef } from 'react';
+import SystemHealthClient from '@srikarp/system-health-monitor/client';
 
-// React example
-useEffect(() => {
-    const dashboard = SystemHealthClient.initMonitor('health-dashboard', {
-        apiEndpoint: 'https://api.example.com/_system-health'
-    });
-    return () => dashboard && dashboard.destroy();
-}, []);
+export default function HealthDashboard() {
+    const ref = useRef(null);
+    useEffect(() => {
+        const dashboard = SystemHealthClient.initMonitor(ref.current, { apiEndpoint: '/_system-health' });
+        return () => dashboard?.destroy();
+    }, []);
+    return <div ref={ref} />;
+}
 ```
+
+Full app: [`examples/react-vite`](examples/react-vite).
+
+### Angular
+
+```typescript
+import { AfterViewInit, Component, ElementRef, OnDestroy, viewChild } from '@angular/core';
+import SystemHealthClient from '@srikarp/system-health-monitor/client';
+
+@Component({ selector: 'app-health-dashboard', template: '<div #host></div>' })
+export class HealthDashboardComponent implements AfterViewInit, OnDestroy {
+    private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
+    private dashboard?: ReturnType<typeof SystemHealthClient.initMonitor>;
+
+    ngAfterViewInit() {
+        this.dashboard = SystemHealthClient.initMonitor(this.host().nativeElement, { apiEndpoint: '/_system-health' });
+    }
+
+    ngOnDestroy() {
+        this.dashboard?.destroy();
+    }
+}
+```
+
+Full app: [`examples/angular`](examples/angular).
 
 ### Plain HTML
 
@@ -79,9 +136,117 @@ Serve `client/system-health-client.js` from your backend (or copy it into your p
 </script>
 ```
 
+### Dashboard on a different domain
+
+If your frontend (say `https://app.example.com`) calls an API on another origin, allow that origin and send credentials:
+
+```javascript
+// Backend
+app.use(monitor.middleware({ auth: { token: process.env.HEALTH_TOKEN }, cors: ['https://app.example.com'] }));
+
+// Frontend
+SystemHealthClient.initMonitor('health-dashboard', {
+    apiEndpoint: 'https://api.example.com/_system-health',
+    headers: { Authorization: `Bearer ${token}` }
+});
+```
+
+## Try it locally (Windows, macOS, Linux)
+
+You need [Node.js](https://nodejs.org) 18 or later and Git. The commands below are for PowerShell on Windows; they are the same on macOS and Linux except for the path separators.
+
+### Option 1: run the demo from this repository
+
+```powershell
+git clone https://github.com/srikar045p/health-checker.git
+cd health-checker
+npm install
+npm run demo
+```
+
+Then open:
+
+- http://localhost:3000 for the dashboard embedded in a page
+- http://localhost:3000/dashboard for the ready-made page
+- http://localhost:3000/_system-health for the raw JSON
+
+Stop it with `Ctrl+C`. If Windows Firewall asks whether Node.js may accept connections, you can click **Cancel**: localhost works either way.
+
+### Option 2: test the package exactly as users will install it
+
+This checks the packed package, including its `files` list, before you publish.
+
+```powershell
+cd health-checker
+npm pack                       # creates srikarp-system-health-monitor-<version>.tgz
+
+cd ..
+mkdir shm-try
+cd shm-try
+npm init -y
+npm install express ..\health-checker\srikarp-system-health-monitor-2.4.0.tgz
+```
+
+Create `server.js` in `shm-try`:
+
+```javascript
+const express = require('express');
+const monitor = require('@srikarp/system-health-monitor');
+
+const app = express();
+app.use(monitor.middleware({ auth: { username: 'admin', password: 'test' } }));
+app.listen(3000, () => console.log('Open http://localhost:3000/_system-health/dashboard'));
+```
+
+Run `node server.js`, open http://localhost:3000/_system-health/dashboard and sign in as `admin` / `test`.
+
+### Option 3: the React and Angular examples
+
+Use two terminals. In the first, start the backend:
+
+```powershell
+cd health-checker\examples\server
+npm install
+npm start
+```
+
+In the second, start one frontend:
+
+```powershell
+cd health-checker\examples\react-vite    # or examples\angular
+npm install
+npm run dev                              # Angular: npm start
+```
+
+Open http://localhost:5173 (React) or http://localhost:4200 (Angular). Sign in as `admin` / `change-me`.
+
+### What to check on Windows
+
+| Panel | Compare with |
+| --- | --- |
+| Disk Usage | File Explorer > This PC: each fixed drive (C:, D:) with matching sizes |
+| Memory Used | Task Manager > Performance > Memory > "In use" |
+| CPU Usage | Task Manager > Performance > CPU; it should rise while something heavy runs |
+| Network Traffic | Download a large file; the chart should move |
+| GPU | Device Manager > Display adapters |
+
+Run the test suite with `npm test` (and `npm run test:types` for the TypeScript definitions).
+
 ## Configuration
 
-### Backend: `monitor.start(options)`
+### `monitor.middleware(options)`
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `auth` | required | See [Authentication](#authentication). |
+| `path` | `/_system-health` | JSON endpoint. The dashboard is served at `{path}/dashboard`. |
+| `dashboard` | `true` | Serve the dashboard page. |
+| `cors` | off | Allowed origin(s) for cross-origin dashboards: a string, an array, or `true` for any origin. |
+| `historyLimit` | `50` | Samples returned on the first request. |
+| `clientOptions` | `{}` | Options passed to the dashboard page (see the client options below). |
+| `autoStart` | `true` | Start the monitor if it is not running. |
+
+### `monitor.start(options)`
 
 `monitor.start(4000)` still works. All options:
 
@@ -97,7 +262,7 @@ Serve `client/system-health-client.js` from your backend (or copy it into your p
 
 Use `monitor.configure(options)` to change options without starting.
 
-### Backend: reading data
+### Reading data
 
 | Method | Returns |
 | --- | --- |
@@ -107,15 +272,19 @@ Use `monitor.configure(options)` to change options without starting.
 | `getSystemHealthUI(apiEndpoint, clientOptions)` | Complete HTML page with the dashboard. |
 | `stop()` | Stops collecting. |
 
-### Frontend: `SystemHealthClient.initMonitor(target, options)`
+Need more than one monitor? `new monitor.SystemHealthMonitor()` (or `import { SystemHealthMonitor }`).
 
-`target` is an element id or an element. Returns `{ stop, destroy }`.
+### Dashboard client: `SystemHealthClient.initMonitor(target, options)`
+
+`target` is an element id or an element. Returns `{ stop, destroy }`. Calling it again on the same element replaces the old dashboard.
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `apiEndpoint` | `/_system-health` | URL of your metrics endpoint. |
 | `refreshInterval` | `4000` | Polling interval in ms. |
 | `historySize` | `50` | Samples shown in the charts. |
+| `headers` | none | Extra request headers, for example `{ Authorization: 'Bearer <token>' }`. |
+| `credentials` | `same-origin` | `fetch` credentials mode; `include` for cookies or basic auth across origins. |
 | `chartJsUrl` | pinned jsDelivr URL | Self-hosted Chart.js 4 URL for offline or strict-CSP sites, or `null` if your page already loads Chart.js. |
 | `chartColors` | | Hex colors, for example `{ cpu: '#ff0000' }`. |
 

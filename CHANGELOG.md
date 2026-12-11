@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.4.0
+
+Developer experience release. Nothing from 2.3 is removed or changed in behaviour.
+
+### Added
+
+- **`monitor.middleware({ auth })`** serves the JSON endpoint (`/_system-health`) and the dashboard (`/_system-health/dashboard`) in one line, for Express, Connect or Node's `http` module. It starts the monitor and passes other requests to `next()`.
+  - `auth` is required: `{ username, password }` (basic auth), `{ token }` (Bearer or `X-Health-Token`), a function `(req) => boolean | Promise<boolean>`, or `false`. Credentials are compared in constant time. Leaving `auth` out throws at startup so the endpoint is never exposed by accident.
+  - `cors` allows cross-origin dashboards (preflight handled without credentials).
+  - Options: `path`, `dashboard`, `historyLimit`, `clientOptions`, `autoStart`.
+- **TypeScript types** for the server (`require` and `import`) and the browser client.
+- **ES module entry points**: `import monitor, { SystemHealthMonitor } from '@srikarp/system-health-monitor'` and `import SystemHealthClient from '@srikarp/system-health-monitor/client'`. ESM and CommonJS share one monitor instance.
+- Dashboard client options `headers` and `credentials`, for token auth and cross-origin dashboards.
+- Example apps: `examples/server` (Express with basic auth), `examples/react-vite` (React 19, Vite) and `examples/angular` (Angular 22). CI builds both frontends.
+- README: guide for trying the package locally on Windows, macOS and Linux.
+
+### Changed
+
+- `package.json` now has an `exports` map. Every documented path keeps working, including `client/system-health-client`. Deep imports of internal files (for example `lib/parsers`) are no longer allowed.
+- The demo uses `monitor.middleware()`; `/dashboard` redirects to `/_system-health/dashboard`.
+
 ## 2.3.0
 
 A stability release. The public API is unchanged; two defaults changed (see **Behaviour changes**).

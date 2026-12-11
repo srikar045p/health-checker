@@ -26,7 +26,40 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - run: npm ci
       - run: npm test
+
+  types:
+    name: TypeScript types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run test:types
+
+  examples:
+    name: Example apps build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: React (Vite)
+        working-directory: examples/react-vite
+        run: npm ci && npm run build
+      - name: Angular
+        working-directory: examples/angular
+        run: npm ci && npm run build
+        env:
+          NG_CLI_ANALYTICS: 'false'
+      - name: Server
+        working-directory: examples/server
+        run: npm ci && node -e "require('@srikarp/system-health-monitor')"
 
   package:
     name: Package contents
@@ -42,6 +75,9 @@ jobs:
           node -e "
             const files = require('./pack.json')[0].files.map(f => f.path);
             console.log(files.join('\n'));
-            const bad = files.filter(f => /^(logs|public|demo|assets|test|\.github)\//.test(f) || f.endsWith('.log'));
+            const bad = files.filter(f => /^(logs|public|demo|assets|test|examples|\.github)\//.test(f) || f.endsWith('.log'));
             if (bad.length) { console.error('Unexpected files in package:', bad); process.exit(1); }
+            const required = ['index.js', 'index.mjs', 'index.d.ts', 'index.d.mts', 'client/system-health-client.js', 'client/system-health-client.mjs', 'client/system-health-client.d.ts', 'lib/middleware.js'];
+            const missing = required.filter(f => !files.includes(f));
+            if (missing.length) { console.error('Missing from package:', missing); process.exit(1); }
           "

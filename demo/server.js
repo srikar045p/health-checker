@@ -5,22 +5,17 @@ const monitor = require('../index');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// 1. Start collecting metrics.
-monitor.start();
+// Serves GET /_system-health (JSON) and GET /_system-health/dashboard (page),
+// and starts the monitor.
+//
+// `auth: false` is for this local demo only. In a real app use, for example:
+//   auth: { username: 'admin', password: process.env.HEALTH_PASSWORD }
+app.use(monitor.middleware({ auth: false }));
 
-// 2. Metrics endpoint. In production, put this behind authentication:
-//    it reveals hostname, IP addresses and OS details.
-//    `since` lets the dashboard download only new samples.
-app.get('/_system-health', (req, res) => {
-    res.json(monitor.getHealthResponse({ since: req.query.since }));
-});
+// Short link to the ready-made dashboard.
+app.get('/dashboard', (req, res) => res.redirect('/_system-health/dashboard'));
 
-// 3. Optional: a ready-made dashboard page.
-app.get('/dashboard', (req, res) => {
-    res.send(monitor.getSystemHealthUI('/_system-health'));
-});
-
-// Serve the client library for the embedded example.
+// Serve the client library for the embedded example page.
 app.use('/client', express.static(path.join(__dirname, '../client')));
 
 app.get('/', (req, res) => {
@@ -30,5 +25,6 @@ app.get('/', (req, res) => {
 app.listen(PORT, () => {
     console.log(`Demo running at http://localhost:${PORT}`);
     console.log(`- Embedded dashboard: http://localhost:${PORT}/`);
-    console.log(`- Instant dashboard:  http://localhost:${PORT}/dashboard`);
+    console.log(`- Ready-made page:    http://localhost:${PORT}/dashboard`);
+    console.log(`- Raw JSON:           http://localhost:${PORT}/_system-health`);
 });

@@ -1,0 +1,11 @@
+{
+  "name": "system-health-example-server",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@srikarp/system-health-monitor": "file:../..",
+    "express": "^4.21.2"
+  }
+}

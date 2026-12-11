@@ -1,10 +1,44 @@
 {
   "name": "@srikarp/system-health-monitor",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Zero-dependency system health monitor for Node.js: CPU, memory, disk and network metrics with an embeddable live dashboard.",
   "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
+      },
+      "require": {
+        "types": "./index.d.ts",
+        "default": "./index.js"
+      }
+    },
+    "./client": {
+      "types": "./client/system-health-client.d.ts",
+      "import": "./client/system-health-client.mjs",
+      "default": "./client/system-health-client.js"
+    },
+    "./client/system-health-client": {
+      "types": "./client/system-health-client.d.ts",
+      "import": "./client/system-health-client.mjs",
+      "default": "./client/system-health-client.js"
+    },
+    "./client/system-health-client.js": {
+      "types": "./client/system-health-client.d.ts",
+      "import": "./client/system-health-client.mjs",
+      "default": "./client/system-health-client.js"
+    },
+    "./system-health-monitor": "./system-health-monitor.js",
+    "./system-health-monitor.js": "./system-health-monitor.js",
+    "./package.json": "./package.json"
+  },
   "files": [
     "index.js",
+    "index.mjs",
+    "index.d.ts",
+    "index.d.mts",
     "system-health-monitor.js",
     "lib/",
     "client/",
@@ -12,8 +46,9 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js",
-    "demo": "node demo/server.js"
+    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js test/middleware.test.js test/esm.test.mjs",
+    "demo": "node demo/server.js",
+    "test:types": "tsc -p test/types"
   },
   "keywords": [
     "health",
@@ -44,7 +79,9 @@
     "node": ">=18"
   },
   "devDependencies": {
-    "express": "^4.21.2"
-  },
-  "dependencies": {}
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.8",
+    "express": "^4.21.2",
+    "typescript": "^5.9.3"
+  }
 }

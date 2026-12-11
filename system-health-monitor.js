@@ -13,6 +13,7 @@ const os = require('os');
 const { performance } = require('perf_hooks');
 const { withTimeout } = require('./lib/run');
 const { DEFAULT_NETWORK_EXCLUDE } = require('./lib/parsers');
+const { createMiddleware } = require('./lib/middleware');
 
 const windowsMonitor = require('./lib/platform/windows');
 const linuxMonitor = require('./lib/platform/linux');
@@ -442,6 +443,21 @@ class SystemHealthMonitor {
             data: latest,
             history: this.getHealthHistory(historyLimit, since)
         };
+    }
+
+    /**
+     * Request handler for Express, Connect or Node's http module that serves
+     * the JSON endpoint and the dashboard, with authentication.
+     *
+     *   app.use(monitor.middleware({ auth: { username: 'admin', password: process.env.HEALTH_PASSWORD } }));
+     *   // GET /_system-health            -> JSON
+     *   // GET /_system-health/dashboard  -> dashboard page
+     *
+     * `auth` is required: { username, password } | { token } | (req) => boolean | false.
+     * Starts the monitor if it is not running (autoStart: false to opt out).
+     */
+    middleware(options = {}) {
+        return createMiddleware(this, options);
     }
 
     /**
