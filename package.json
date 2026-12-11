@@ -1,6 +1,6 @@
 {
   "name": "system-health-checker",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Health checks, system metrics and a live dashboard for Node.js. Container-aware (Docker, Kubernetes), zero dependencies. A lightweight express-status-monitor alternative with auth, TypeScript types and Windows, macOS and Linux support.",
   "main": "index.js",
   "types": "index.d.ts",

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.1
+
+### Fixed
+
+- Inside Docker, single-file bind mounts (`/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf`) could appear in the disk list. Mount points that are files are now skipped.
+- The same disk could appear twice when it was written to between two reads (for example a Docker overlay root and a bind mount on the same host disk). Disks with the same total size whose used space differs by under 0.1% are now shown once.
+
 ## 3.0.0
 
 Accurate numbers inside containers. This is a major version because some figures change meaning; the API is otherwise compatible with 2.x.
