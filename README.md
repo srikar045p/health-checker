@@ -9,6 +9,9 @@ A lightweight, zero-dependency Node.js package that monitors server health (CPU,
 ## Features
 
 - **One line to add:** `app.use(monitor.middleware({ auth }))` serves a JSON endpoint and a dashboard page, with authentication built in.
+- **Request metrics:** requests per second, status codes and p50/p95/p99 response times, per route template (`/users/:id`), for Express, Fastify and Koa.
+- **Health checks and probes:** `/healthz` and `/readyz` for Kubernetes and load balancers, with your own database, cache and URL checks.
+- **Drop-in for express-status-monitor:** change one `require` and keep your config.
 - **Cross-platform:** Linux (including Alpine), macOS and Windows, tested on all three in CI.
 - **Container-aware:** inside Docker or Kubernetes, memory and CPU are measured against the container's limits, and out-of-memory kills raise an alert.
 - **Accurate memory:** "used" excludes reclaimable cache, so it matches what `free` and Task Manager call available.
@@ -81,6 +84,107 @@ app.get('/dashboard', requireAdmin, (req, res) => {
     res.send(monitor.getSystemHealthUI('/_system-health'));
 });
 ```
+
+## Request metrics
+
+Mount the middleware **before your routes** and every request is timed automatically. The dashboard adds "Requests per Second" (by status class), "Response Time" (p50, p95, p99) and a "Top Routes" table.
+
+- Routes are grouped by their template (`GET /api/users/:id`), never the raw URL, so IDs and query strings don't create separate entries. Requests no route matched (404s, scanners) are grouped as `(unmatched)`, and the number of distinct routes is capped.
+- The monitor's own endpoints and probes are not counted.
+- Alerts: more than 5% of requests returning 5xx raises a warning (`requestErrorRatePercent`); set `requestLatencyP95Ms` to also alert on slow responses.
+- Turn it off with `trackRequests: false`. Serving the endpoint yourself? Use `app.use(monitor.trackRequests())` before your routes.
+
+### Fastify
+
+```javascript
+const fastify = require('fastify')();
+const monitor = require('system-health-checker');
+
+fastify.register(monitor.fastify({ auth: { username: 'admin', password: process.env.HEALTH_PASSWORD } }));
+```
+
+Route templates come from Fastify (`request.routeOptions.url`). Use the `path` option rather than Fastify's `prefix`.
+
+### Koa
+
+```javascript
+const app = new Koa();
+app.use(monitor.koa({ auth: { token: process.env.HEALTH_TOKEN } }));   // before your router
+app.use(router.routes());
+```
+
+Route templates come from `@koa/router`, including router prefixes.
+
+### NestJS
+
+With the default Express adapter, add `app.use(monitor.middleware({ auth }))` in `main.ts` before `app.listen()`. With the Fastify adapter, register `monitor.fastify({ auth })` on `app.getHttpAdapter().getInstance()`.
+
+## Health checks and probes (Kubernetes, load balancers)
+
+Define checks once; they run on every sample (shown on the dashboard, with a critical alert when one fails) and behind the readiness probe:
+
+```javascript
+const { createMonitor } = require('system-health-checker');
+
+const monitor = createMonitor({
+    checks: {
+        database: () => pool.query('SELECT 1'),               // throw or return false to fail
+        cache: async () => (await redis.ping()) === 'PONG',
+        payments: { url: 'https://payments.internal/health' } // any 2xx passes
+    },
+    checkTimeoutMs: 2000
+});
+
+app.use(monitor.middleware({ auth: { username: 'admin', password: process.env.HEALTH_PASSWORD }, probes: true }));
+```
+
+| Endpoint | Answers | Use it for |
+| --- | --- | --- |
+| `GET /healthz` | Always `200` while the process responds | Kubernetes `livenessProbe` |
+| `GET /readyz` | `200`, or `503` when a check fails, a threshold is exceeded, or after `monitor.setReady(false)` | Kubernetes `readinessProbe`, load balancer health checks |
+
+- Probes need no authentication by default (the kubelet sends none) and return only pass or fail per check. Error messages can contain internal host names, so they are included only with `probes: { verbose: true }`.
+- Each check has a timeout, and concurrent probe requests share one run (results are reused for `cacheMs`, default 1 s), so many probes don't hammer your database.
+- Liveness deliberately does not run your checks: a database outage should take a pod out of rotation, not restart it.
+
+```javascript
+// Fail readiness when memory or a disk is nearly full (off by default).
+probes: { thresholds: { memoryPercent: 95, diskPercent: 95 } }
+
+// Stop receiving traffic before shutting down.
+process.on('SIGTERM', () => {
+    monitor.setReady(false);
+    setTimeout(() => server.close(() => process.exit(0)), 10000);
+});
+```
+
+```yaml
+# Kubernetes
+livenessProbe:
+  httpGet: { path: /healthz, port: 3000 }
+readinessProbe:
+  httpGet: { path: /readyz, port: 3000 }
+  periodSeconds: 5
+```
+
+## Migrating from express-status-monitor
+
+Change the `require`; your config keeps working:
+
+```javascript
+// before
+app.use(require('express-status-monitor')({ title: 'My API', healthChecks: [/* ... */] }));
+
+// after
+app.use(require('system-health-checker').statusMonitor({ title: 'My API', healthChecks: [/* ... */] }));
+```
+
+- The page is at `/status` as before, with CPU, memory, requests per second, response times, status codes and your `healthChecks`, plus disks, network and per-route figures.
+- Supported config: `title`, `path`, `ignoreStartsWith` (default `/admin`, as before), `healthChecks`, `chartVisibility`. Socket.io options (`websocket`, `socketPath`, `port`, `spans`, `theme`, `iframe`) are accepted and ignored: the page updates over plain HTTP, so no socket.io dependency.
+- `statusMonitor.middleware` and `statusMonitor.pageRoute` work as before for putting the page behind your own login. The page loads its data from the same URL with `?format=json`, so your login protects both.
+- Add `auth: { username, password }` to protect the page without extra packages. Without any auth, a warning is logged once at startup.
+
+Then `npm uninstall express-status-monitor`: that also removes socket.io 2.x and axios 0.26 and their known vulnerabilities.
 
 ## Frontend integration
 
@@ -248,6 +352,9 @@ Run the test suite with `npm test` (and `npm run test:types` for the TypeScript 
 | `historyLimit` | `50` | Samples returned on the first request. |
 | `clientOptions` | `{}` | Options passed to the dashboard page (see the client options below). |
 | `autoStart` | `true` | Start the monitor if it is not running. |
+| `trackRequests` | `true` | Time every request passed on to your routes. |
+| `routeLabel` | | `(req, res) => string`: label requests yourself (for plain `http` servers). Return a template, never the raw URL. |
+| `probes` | off | `true`, or `{ livenessPath, readinessPath, auth, verbose, thresholds, cacheMs }`. See [Health checks and probes](#health-checks-and-probes-kubernetes-load-balancers). |
 
 ### `monitor.start(options)`
 
@@ -262,6 +369,11 @@ Run the test suite with `npm test` (and `npm run test:types` for the TypeScript 
 | `includeNetworkMounts` | `false` | Linux: also list NFS, SMB and other remote mounts. They are read with a `df` process that is killed on timeout. |
 | `historySize` | `1000` | Samples kept in memory. |
 | `memoryAlertPercent` | `90` | Memory usage that raises a warning. |
+| `checks` | none | Health checks: `{ name: () => ... }` or `{ name: { url, expectStatus } }`. |
+| `checkTimeoutMs` | `2000` | Timeout for each health check. |
+| `requestErrorRatePercent` | `5` | Warn when more than this percent of requests return 5xx (`null` to disable). |
+| `requestLatencyP95Ms` | `null` | Warn when the 95th-percentile response time exceeds this. |
+| `requestAlertMinCount` | `20` | Request alerts apply only to samples with at least this many requests. |
 | `networkExclude` | loopback, Docker, Kubernetes and VPN interfaces | RegExp of interface names to leave out of network traffic. |
 | `logging` | `false` | `{ dir, retentionDays }` to write one JSON line per sample to `dir/health-YYYY-MM-DD.log`. Files older than `retentionDays` (default 7) are deleted. |
 
@@ -275,6 +387,9 @@ Use `monitor.configure(options)` to change options without starting.
 | `getCurrentHealth()` | `{ status, alerts, data }`. `data` is `null` until the first sample. |
 | `getHealthHistory(limit = 50, since)` | Array of samples, newest last. |
 | `getSystemHealthUI(apiEndpoint, clientOptions)` | Complete HTML page with the dashboard. |
+| `runChecks({ maxAgeMs })` | Runs the health checks now: `{ status, checkedAt, checks }`, or `null` without checks. |
+| `getReadiness({ thresholds })` | What `/readyz` reports: `{ status, reasons, checks }`. |
+| `setReady(false)` | Makes readiness fail, for graceful shutdown. |
 | `stop()` | Stops collecting. |
 
 Need more than one monitor, or don't want the shared default instance? Use `createMonitor(options)`; it returns an independent monitor that is not started yet:
@@ -297,6 +412,8 @@ const monitor = createMonitor({ intervalMs: 2000 }).start();
 | `credentials` | `same-origin` | `fetch` credentials mode; `include` for cookies or basic auth across origins. |
 | `chartJsUrl` | pinned jsDelivr URL | Self-hosted Chart.js 4 URL for offline or strict-CSP sites, or `null` if your page already loads Chart.js. |
 | `chartColors` | | Hex colors, for example `{ cpu: '#ff0000' }`. |
+| `title` | `System Health` | Dashboard heading. |
+| `panels` | all shown | Hide panels, for example `{ network: false, disk: false }`. Names: `cpu`, `memory`, `network`, `info`, `requests`, `checks`, `disk`. |
 
 ## Containers (Docker, Kubernetes)
 

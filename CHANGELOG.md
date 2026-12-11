@@ -1,6 +1,20 @@
 # Changelog
 
-## 3.0.1
+## 3.1.0
+
+Request metrics, health probes and an express-status-monitor drop-in. Nothing from 3.0 changes behaviour.
+
+### Added
+
+- **Request metrics.** `monitor.middleware()` now times every request passed on to your routes: requests per second, status classes, p50/p95/p99/max response times and per-route figures keyed by route template (`GET /users/:id`). Unmatched requests are grouped as `(unmatched)` and distinct routes are capped (overflow goes to `(other)`), so scanners and IDs cannot grow memory. Samples gain a `requests` block (`null` when tracking is not in use). Options: `trackRequests`, `routeLabel`; standalone `monitor.trackRequests()`.
+- **Fastify and Koa:** `fastify.register(monitor.fastify({ auth }))` and `app.use(monitor.koa({ auth }))` serve the endpoint, dashboard and probes and time requests using each framework's route templates.
+- **Dashboard panels:** Requests per Second (2xx/3xx, 4xx, 5xx), Response Time (p50, p95, p99), Top Routes and Health Checks. Client options `title` and `panels` (hide panels).
+- **Health checks:** `checks: { name: fn | { url, expectStatus } }` with `checkTimeoutMs`, run on every sample; results in `sample.checks`; failing checks raise critical alerts. `monitor.runChecks()`.
+- **Probes:** `probes: true` serves `/healthz` (liveness, always 200) and `/readyz` (readiness: 503 on failing checks, optional memory/disk thresholds, or after `monitor.setReady(false)`). Open by default, pass/fail only unless `verbose`; concurrent probes share one check run. `monitor.getReadiness()`.
+- **Request alerts:** 5xx share above `requestErrorRatePercent` (default 5%) and optional p95 above `requestLatencyP95Ms`, for samples with at least `requestAlertMinCount` requests.
+- **express-status-monitor drop-in:** `app.use(monitor.statusMonitor(config))` with `title`, `path`, `ignoreStartsWith`, `healthChecks`, `chartVisibility`, `.middleware` and `.pageRoute`; optional `auth`. Socket.io options are accepted and ignored.
+- Types for all of the above.
+- `npm run bench` measures the per-request cost of the middleware and request tracking (about 0.5 µs per request on a CI-class machine).
 
 ### Fixed
 

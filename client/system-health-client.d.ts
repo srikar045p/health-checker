@@ -28,6 +28,10 @@ declare namespace SystemHealthClient {
         chartJsIntegrity?: string | null;
         /** Hex colors. */
         chartColors?: ChartColors;
+        /** Dashboard heading. Default "System Health". */
+        title?: string;
+        /** Hide panels by setting them to false. */
+        panels?: Partial<Record<'cpu' | 'memory' | 'network' | 'info' | 'requests' | 'checks' | 'disk', boolean>>;
     }
 
     interface DashboardController {
