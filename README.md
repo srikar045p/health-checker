@@ -154,7 +154,10 @@ probes: { thresholds: { memoryPercent: 95, diskPercent: 95 } }
 // Stop receiving traffic before shutting down.
 process.on('SIGTERM', () => {
     monitor.setReady(false);
-    setTimeout(() => server.close(() => process.exit(0)), 10000);
+    setTimeout(() => {
+        monitor.stop();   // stop sampling and health checks before closing
+        server.close(() => process.exit(0));
+    }, 10000);
 });
 ```
 

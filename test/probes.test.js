@@ -17,6 +17,8 @@ async function serve(handler, fn) {
     try {
         await fn(base);
     } finally {
+        // Node 18's close() waits for keep-alive sockets; close them explicitly.
+        if (server.closeAllConnections) server.closeAllConnections();
         await new Promise((r) => server.close(r));
     }
 }

@@ -87,6 +87,7 @@ test('Express: route templates (nested routers), 404s and own endpoints', async 
         ]);
         assert.equal(w.inFlight, 0);
     } finally {
+        if (server.closeAllConnections) server.closeAllConnections();
         server.close();
     }
 });
@@ -100,6 +101,7 @@ test('Express: trackRequests: false and custom routeLabel', async () => {
     const s1 = http.createServer(app);
     const b1 = await listen(s1);
     await fetch(`${b1}/x`);
+    if (s1.closeAllConnections) s1.closeAllConnections();
     s1.close();
     assert.equal(off.requests.takeWindow(), null);
 
@@ -108,6 +110,7 @@ test('Express: trackRequests: false and custom routeLabel', async () => {
     const s2 = http.createServer((req, res) => handler(req, res, () => res.end('ok')));
     const b2 = await listen(s2);
     await fetch(`${b2}/v2/thing/123`);
+    if (s2.closeAllConnections) s2.closeAllConnections();
     s2.close();
     assert.equal(labelled.requests.takeWindow().routes[0].route, '/v2/*');
 });
@@ -121,6 +124,7 @@ test('trackRequests() standalone middleware', async () => {
     const server = http.createServer(app);
     const base = await listen(server);
     await fetch(`${base}/items/9`);
+    if (server.closeAllConnections) server.closeAllConnections();
     server.close();
     assert.equal(m.requests.takeWindow().routes[0].route, '/items/:id');
 });
@@ -174,6 +178,7 @@ test('Koa middleware: prefixed router templates, thrown errors, own endpoint', {
         assert.deepEqual(w.routes.map((r) => `${r.route} ${r.count}`).sort(), ['(unmatched) 1', '/v1/fail 1', '/v1/orders/:id 1']);
         assert.equal(w.status['5xx'], 1);
     } finally {
+        if (server.closeAllConnections) server.closeAllConnections();
         server.close();
     }
 });
@@ -230,6 +235,7 @@ test('client disconnects are counted as aborted, not as status codes', async () 
         assert.equal(w.inFlight, 0);
         assert.equal(w.status['2xx'], 0);
     } finally {
+        if (server.closeAllConnections) server.closeAllConnections();
         server.close();
     }
 });

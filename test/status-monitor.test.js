@@ -16,6 +16,8 @@ async function serve(app, fn) {
     try {
         await fn(base, server.address().port);
     } finally {
+        // Node 18's close() waits for keep-alive sockets; close them explicitly.
+        if (server.closeAllConnections) server.closeAllConnections();
         await new Promise((r) => server.close(r));
     }
 }
@@ -101,9 +103,11 @@ test('pattern 3: healthChecks, title, chartVisibility and built-in auth', async 
             const result = await m.runChecks();
             const statuses = Object.values(result.checks).map((c) => c.status).sort();
             assert.deepEqual(statuses, ['fail', 'ok']);
+            // Stop the monitor before the servers close: its health checks
+            // would otherwise keep calling the app under test.
+            m.stop();
         });
     });
-    m.stop();
 });
 
 test('statusMonitor warns once when there is no authentication', () => {
