@@ -1,0 +1,43 @@
+# Changelog
+
+## 2.3.0
+
+A stability release. The public API is unchanged; two defaults changed (see **Behaviour changes**).
+
+### Fixed
+
+- **Server crash on early requests.** `getCurrentHealth()` returned `null` before the first sample, so `getCurrentHealth().data` threw and the demo's async route crashed the Node process. It now returns `{ status: 'starting', alerts: [], data: null }`.
+- **Memory usage counted page cache as used.** Linux now reads `MemAvailable` from `/proc/meminfo`. A machine at 5% real usage previously reported 38% and could trigger false "high memory" alerts.
+- **A hung command stopped collection for good.** Every external command now has a timeout, runs without a shell, and is killed with its child processes. A command still stuck in the kernel is never started a second time, and collections no longer overlap. Previously one stale NFS mount meant zero samples and a leaked `df` process every interval.
+- **Monitoring kept scripts alive.** The scheduling timer is `unref()`'d, so scripts and test runners exit normally.
+- **Logs were written inside `node_modules`** with no rotation (about 32 MB a day). See **Behaviour changes**.
+- **Dashboard bandwidth.** The client now asks only for samples newer than the last one it has (`?since=`), instead of downloading 50 samples (about 88 KB) every poll.
+- **Windows:** WMIC has been removed from current Windows 11 releases. Disk and GPU data now come from PowerShell `Get-CimInstance`, with WMIC as a fallback; memory and OS details come from Node's `os` module.
+- **macOS:** disk sizes were strings such as `460Gi` (shown as "460GiGB"); they are now numbers in GB. Memory was never measured, so memory alerts could not fire; it now comes from `vm_stat`.
+- **CPU usage.** On every platform CPU is now the whole system's usage, sampled from `os.cpus()`. Previously, when `top` was missing or printed a different format (Alpine/busybox, non-English locales), the value silently became the Node process's own CPU.
+- **Network traffic was over-counted.** Loopback and container interfaces (`docker0`, `veth*`, CNI bridges) are excluded. Counter resets no longer produce negative speeds. Platforms that cannot measure network traffic report `null` and the dashboard says so, instead of drawing a flat zero line.
+- **Disk list.** Snap (`squashfs`) mounts, which always showed 100%, are hidden; mount points containing spaces parse correctly; `df` output is used even when one mount fails; busybox `df` is supported.
+- **Security.** All values shown in the dashboard are HTML-escaped. `getSystemHealthUI()` JSON-encodes the endpoint. Chart.js is pinned to 4.6.3 with a Subresource Integrity hash instead of loading whatever version is latest.
+- **Dashboard.** Memory chart is labelled GB and plotted in GB (was MB). Several dashboards can share a page. Calling `initMonitor` twice on the same container (React StrictMode does this) no longer leaves a second poller running. A "Stale data" status appears when the server stops producing new samples.
+- `process._getActiveHandles()` (private API) replaced with `process.getActiveResourcesInfo()`.
+
+### Added
+
+- `monitor.getHealthResponse({ historyLimit, since })`: everything the dashboard needs in one call, including `status`, `stale` and `serverTime`.
+- `monitor.configure(options)` and `monitor.start({ intervalMs, commandTimeoutMs, diskRefreshMs, historySize, memoryAlertPercent, networkExclude, logging })`.
+- `memory.systemAvailable` and `memory.systemUsed` (MB).
+- Client options `chartJsUrl` (self-host Chart.js, or `null` if your page already loads it), `historySize`, `requestTimeout`. `initMonitor` returns `{ stop, destroy }` and accepts an element as well as an id.
+- Test suite (`npm test`) and CI on Linux, macOS and Windows.
+
+### Behaviour changes
+
+- **File logging is off by default.** Turn it on with `monitor.start({ logging: { dir: './logs/system-health', retentionDays: 7 } })`. When on, files older than `retentionDays` are deleted.
+- Default client refresh interval is 4000 ms (was 2000 ms), matching the server's collection interval.
+
+### Package
+
+- Only runtime files are published (no logs, screenshots or demo pages). Added `repository`, `homepage`, `bugs`, `keywords` and `engines` (Node 18+).
+
+## 2.2.1 and earlier
+
+See the git history.

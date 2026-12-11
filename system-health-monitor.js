@@ -1,157 +1,218 @@
+'use strict';
+
 /**
  * System Health Monitor
- * Comprehensive system monitoring with detailed file logging
+ * Collects process and system metrics on an interval and serves them to the
+ * dashboard client. Zero runtime dependencies.
  */
 
-const fs = require('fs').promises;
-const fsSync = require('fs');
+const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const { performance } = require('perf_hooks');
-const { eventLoopUtilization } = performance;
+const { withTimeout } = require('./lib/run');
+const { DEFAULT_NETWORK_EXCLUDE } = require('./lib/parsers');
 
-// Platform specific monitors
 const windowsMonitor = require('./lib/platform/windows');
 const linuxMonitor = require('./lib/platform/linux');
 const macosMonitor = require('./lib/platform/macos');
 
+const CHART_JS_URL = 'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js';
+const CHART_JS_INTEGRITY = 'sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE';
+
+const DEFAULTS = Object.freeze({
+    intervalMs: 4000,
+    // Per-command timeout. A command that exceeds it is killed and the
+    // previous value is reused, so one hung tool cannot stall collection.
+    commandTimeoutMs: 2500,
+    // Disk usage changes slowly and `df` is the only per-tick process on Linux.
+    diskRefreshMs: 10000,
+    historySize: 1000,
+    memoryAlertPercent: 90,
+    networkExclude: DEFAULT_NETWORK_EXCLUDE,
+    // false, or { dir, retentionDays }. Off by default: earlier versions wrote
+    // into node_modules with no rotation.
+    logging: false
+});
+
+function pickPlatformMonitor() {
+    switch (process.platform) {
+        case 'win32': return windowsMonitor;
+        case 'darwin': return macosMonitor;
+        case 'linux': return linuxMonitor;
+        default: return null;
+    }
+}
+
+function cpuTotals() {
+    let idle = 0;
+    let total = 0;
+    for (const cpu of os.cpus()) {
+        const t = cpu.times;
+        idle += t.idle;
+        total += t.user + t.nice + t.sys + t.idle + t.irq;
+    }
+    return { idle, total };
+}
+
+// Kept referenced on purpose: callers awaiting a collection expect it to
+// finish. Only the idle timer between scheduled ticks is unref'd (see _tick).
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 class SystemHealthMonitor {
     constructor() {
-        this.logDir = path.join(__dirname, 'logs');
+        this.options = { ...DEFAULTS };
         this.healthHistory = [];
-        this.maxHistorySize = 1000;
-        this.monitoringInterval = null;
+        this.maxHistorySize = DEFAULTS.historySize;
         this.alerts = [];
-        this.prevElu = null; // Previous event loop utilization
-        this.lastNetworkStats = null;
-        this.lastNetworkTime = null;
-        
-        // Select platform monitor
-        switch (process.platform) {
-            case 'win32':
-                this.platformMonitor = windowsMonitor;
-                break;
-            case 'linux':
-                this.platformMonitor = linuxMonitor;
-                break;
-            case 'darwin':
-                this.platformMonitor = macosMonitor;
-                break;
-            default:
-                console.warn('⚠️ Unsupported platform for advanced metrics, falling back to basic Node.js metrics.');
-                this.platformMonitor = linuxMonitor; // Fallback to linux-like generic commands or just fail gracefully
+        this.lastError = null;
+        this.monitoringInterval = null; // kept for backward compatibility: truthy while running
+        this.platformMonitor = pickPlatformMonitor();
+
+        this._timer = null;
+        this._running = false;
+        this._collecting = null;
+        this._last = {};
+        this._diskFetchedAt = 0;
+        this._prevCpu = null;
+        this._prevElu = null;
+        this._lastNetwork = null;
+        this._lastNetworkTime = null;
+        this._lastPruneDay = null;
+        this._clientScript = null;
+
+        if (!this.platformMonitor) {
+            this.platformMonitor = linuxMonitor;
+            this._unsupportedPlatform = true;
         }
     }
 
     /**
-     * Initialize logging
+     * Change options without starting. Accepts any key of DEFAULTS.
      */
-    async initializeLogDirectory() {
-        try {
-            await fs.mkdir(this.logDir, { recursive: true });
-        } catch (error) {
-            console.error('❌ Failed to create logs directory:', error);
+    configure(options = {}) {
+        this.options = { ...this.options, ...options };
+        this.maxHistorySize = this.options.historySize;
+        return this;
+    }
+
+    /**
+     * Start continuous monitoring.
+     *   start()                       -> every 4000 ms
+     *   start(2000)                   -> every 2000 ms
+     *   start(2000, { logging: {...} })
+     *   start({ intervalMs: 2000, logging: {...} })
+     */
+    start(intervalOrOptions = DEFAULTS.intervalMs, options = {}) {
+        if (this._running) return this;
+
+        const opts = typeof intervalOrOptions === 'object' && intervalOrOptions !== null
+            ? intervalOrOptions
+            : { ...options, intervalMs: Number(intervalOrOptions) || DEFAULTS.intervalMs };
+        this.configure(opts);
+
+        if (this._unsupportedPlatform) {
+            console.warn(`System Health Monitor: ${process.platform} is not fully supported; some metrics will be null.`);
         }
+
+        this._running = true;
+        this.monitoringInterval = true;
+        this._tick();
+        return this;
     }
 
-    /**
-     * Start continuous system monitoring
-     * @param {number} intervalMs - Interval in milliseconds (default 4000)
-     */
-    start(intervalMs = 4000) {
-        if (this.monitoringInterval) return;
-
-        this.initializeLogDirectory();
-
-        // Initial collection
-        this.collectHealthMetrics();
-
-        this.monitoringInterval = setInterval(() => {
-            this.collectHealthMetrics();
-        }, intervalMs);
-
-        console.log('🔄 System Health Monitor started');
-    }
-
-    /**
-     * Stop continuous monitoring
-     */
     stop() {
-        if (this.monitoringInterval) {
-            clearInterval(this.monitoringInterval);
-            this.monitoringInterval = null;
-            console.log('⏹️ System Health Monitor stopped');
+        this._running = false;
+        this.monitoringInterval = null;
+        if (this._timer) {
+            clearTimeout(this._timer);
+            this._timer = null;
         }
+        return this;
+    }
+
+    // Runs one collection, then schedules the next one only after it has
+    // finished, so slow collections never overlap.
+    async _tick() {
+        const started = Date.now();
+        await this.collectHealthMetrics();
+        if (!this._running) return;
+        const wait = Math.max(0, this.options.intervalMs - (Date.now() - started));
+        this._timer = setTimeout(() => this._tick(), wait);
+        // Do not keep the host process alive just for monitoring.
+        if (this._timer.unref) this._timer.unref();
     }
 
     /**
-     * Collect comprehensive health metrics and store in history
+     * Collect one sample into history. Never throws.
      */
     async collectHealthMetrics() {
-        const timestamp = new Date().toISOString();
-        const metrics = await this.getDetailedHealthMetrics();
-        
-        // Add to history
-        this.healthHistory.push({
-            timestamp,
-            ...metrics
-        });
-
-        // Rotate history if needed
-        if (this.healthHistory.length > this.maxHistorySize) {
-            this.healthHistory.shift();
-        }
-
-        // Check for alerts
-        this.checkHealthAlerts(metrics);
-
-        // Log to file (optional, maybe make configurable?)
-        // For now, we keep it but handle errors silently if dir not exists
-        await this.logHealthMetrics(timestamp, metrics);
+        if (this._collecting) return this._collecting;
+        this._collecting = (async () => {
+            try {
+                const timestamp = new Date().toISOString();
+                const metrics = await this.getDetailedHealthMetrics();
+                this.healthHistory.push({ timestamp, ...metrics });
+                while (this.healthHistory.length > this.maxHistorySize) this.healthHistory.shift();
+                this.checkHealthAlerts(metrics);
+                this.lastError = null;
+                if (this.options.logging) await this.logHealthMetrics(timestamp, metrics);
+            } catch (err) {
+                this.lastError = { message: err && err.message ? err.message : String(err), at: new Date().toISOString() };
+            } finally {
+                this._collecting = null;
+            }
+        })();
+        return this._collecting;
     }
 
-    /**
-     * Get detailed system health metrics combining Node.js and OS Command Line Tools
-     */
+    // Calls a platform collector with a backstop timeout. On failure or
+    // timeout it returns the previous value for that metric.
+    async _safe(name, fn, fallback) {
+        const previous = name in this._last ? this._last[name] : fallback;
+        const backstop = Math.max(this.options.commandTimeoutMs, 8000) + 1000;
+        try {
+            const value = await withTimeout(Promise.resolve().then(fn), backstop, previous);
+            this._last[name] = value;
+            return value;
+        } catch (_) {
+            return previous;
+        }
+    }
+
     async getDetailedHealthMetrics() {
-        const uptime = process.uptime();
-        const systemUptime = os.uptime();
+        const pm = this.platformMonitor;
+        const opts = { timeoutMs: this.options.commandTimeoutMs, networkExclude: this.options.networkExclude };
         const now = Date.now();
-        
-        // 1. Get OS-specific metrics via CLI tools (Requirements)
-        const [diskUsage, osCpu, osMem, osGpu, osInfo, rawNetworkStats] = await Promise.all([
-            this.platformMonitor.getDiskUsage(),
-            this.platformMonitor.getCPUInfo(),
-            this.platformMonitor.getMemoryInfo(),
-            this.platformMonitor.getGPUInfo(),
-            this.platformMonitor.getOSInfo(),
-            this.platformMonitor.getNetworkStats()
+
+        const diskDue = now - this._diskFetchedAt >= this.options.diskRefreshMs || !('disk' in this._last);
+        const diskPromise = diskDue
+            ? this._safe('disk', () => pm.getDiskUsage(opts), []).then((v) => { this._diskFetchedAt = Date.now(); return v; })
+            : Promise.resolve(this._last.disk);
+
+        const [diskUsage, osMem, osGpu, osInfo, rawNetwork, cpuPercent] = await Promise.all([
+            diskPromise,
+            this._safe('memory', () => pm.getMemoryInfo(opts), null),
+            this._safe('gpu', () => pm.getGPUInfo(opts), []),
+            this._safe('osInfo', () => pm.getOSInfo(opts), {}),
+            this._safe('network', () => pm.getNetworkStats(opts), null),
+            this.sampleSystemCpu()
         ]);
 
-        // 2. Fallback / Complementary Node.js Metrics
         const elu = this.calculateEventLoopUtilization();
         const memoryUsage = process.memoryUsage();
+        const uptime = process.uptime();
+        const systemUptime = os.uptime();
+        const cpus = os.cpus();
 
-        // Use CLI CPU info if available, else Node.js fallback
-        let cpuPercent = osCpu;
-        if (cpuPercent === null) {
-            cpuPercent = await this.calculateCPUPercentAccurate();
-        }
-
-        // Calculate Network Speed
-        let networkSpeed = { rx_sec: 0, tx_sec: 0 };
-        if (rawNetworkStats && this.lastNetworkStats && this.lastNetworkTime) {
-            const timeDiff = (now - this.lastNetworkTime) / 1000; // seconds
-            if (timeDiff > 0) {
-                networkSpeed.rx_sec = Math.round((rawNetworkStats.rx - this.lastNetworkStats.rx) / timeDiff);
-                networkSpeed.tx_sec = Math.round((rawNetworkStats.tx - this.lastNetworkStats.tx) / timeDiff);
-            }
-        }
-        this.lastNetworkStats = rawNetworkStats;
-        this.lastNetworkTime = now;
+        // System memory, in MB. "used" excludes reclaimable cache.
+        const total = osMem && osMem.total ? osMem.total : Math.round(os.totalmem() / 1024 / 1024);
+        const free = osMem ? osMem.free : Math.round(os.freemem() / 1024 / 1024);
+        const available = osMem ? osMem.available : free;
+        const used = Math.max(0, total - available);
 
         return {
-            // Process metrics (Node.js specific)
             process: {
                 uptime,
                 uptimeFormatted: this.formatUptime(uptime),
@@ -159,86 +220,121 @@ class SystemHealthMonitor {
                 version: process.version,
                 platform: process.platform,
                 arch: process.arch,
-                activeHandles: process._getActiveHandles ? process._getActiveHandles().length : 0,
-                eventLoopUtilization: {
-                    percent: elu.percent
-                },
+                activeHandles: typeof process.getActiveResourcesInfo === 'function'
+                    ? process.getActiveResourcesInfo().length
+                    : 0,
+                eventLoopUtilization: { percent: elu.percent }
             },
-            
-            // Memory metrics
             memory: {
-                // Node Process Memory
                 heapUsed: Math.round(memoryUsage.heapUsed / 1024 / 1024),
                 heapTotal: Math.round(memoryUsage.heapTotal / 1024 / 1024),
                 rss: Math.round(memoryUsage.rss / 1024 / 1024),
-
-                // System Memory (From CLI if available, else Node os)
-                systemFree: osMem ? osMem.free : Math.round(os.freemem() / 1024 / 1024),
-                systemTotal: osMem ? osMem.total : Math.round(os.totalmem() / 1024 / 1024),
-                usagePercent: osMem && osMem.total ? Math.round(((osMem.total - osMem.free) / osMem.total) * 100) : 0
+                systemTotal: total,
+                systemFree: free,
+                systemAvailable: available,
+                systemUsed: used,
+                usagePercent: total ? Math.round((used / total) * 100) : null
             },
-
-            // System metrics
             system: {
                 uptime: systemUptime,
                 uptimeFormatted: this.formatUptime(systemUptime),
                 loadAverage: os.loadavg(),
-                cpuCount: os.cpus().length,
-                cpuModel: os.cpus()[0]?.model || "Unknown",
-                cpuPercent: cpuPercent, // From CLI or Node
+                cpuCount: cpus.length,
+                cpuModel: (cpus[0] && cpus[0].model) || 'Unknown',
+                cpuPercent,
                 hostname: os.hostname(),
                 platform: os.platform(),
-                osInfo: osInfo,
+                osInfo,
                 gpu: osGpu
             },
-
-            // Disk usage (From CLI)
-            disk: diskUsage,
-
-            // Network info
+            disk: diskUsage || [],
             network: {
                 interfaces: this.formatNetworkInterfaces(os.networkInterfaces()),
-                speed: networkSpeed // { rx_sec, tx_sec } in Bytes
+                speed: this._networkSpeed(rawNetwork, now)
             }
         };
     }
 
-    calculateEventLoopUtilization() {
-        if (!this.prevElu) {
-            this.prevElu = eventLoopUtilization();
-            return { percent: 0 };
+    // Bytes per second since the previous sample, or null when the platform
+    // cannot measure it. Counter resets and wraps are reported as 0.
+    _networkSpeed(raw, now) {
+        if (!raw) {
+            this._lastNetwork = null;
+            return null;
         }
-        const current = eventLoopUtilization();
-        const delta = eventLoopUtilization(current, this.prevElu);
-        this.prevElu = current;
-        return {
-            percent: Math.round((delta.utilization || 0) * 10000) / 100
-        };
+        let speed = { rx_sec: 0, tx_sec: 0 };
+        if (this._lastNetwork && this._lastNetworkTime !== null) {
+            const seconds = (now - this._lastNetworkTime) / 1000;
+            if (seconds > 0) {
+                const rx = raw.rx - this._lastNetwork.rx;
+                const tx = raw.tx - this._lastNetwork.tx;
+                speed = {
+                    rx_sec: rx >= 0 ? Math.round(rx / seconds) : 0,
+                    tx_sec: tx >= 0 ? Math.round(tx / seconds) : 0
+                };
+            }
+        }
+        this._lastNetwork = raw;
+        this._lastNetworkTime = now;
+        return speed;
     }
 
+    /**
+     * Whole-system CPU usage (all cores, all processes) from os.cpus() tick
+     * counters. Works the same on Linux, macOS and Windows without spawning
+     * a process. The first call takes a short 200 ms sample.
+     */
+    async sampleSystemCpu() {
+        let prev = this._prevCpu;
+        if (!prev) {
+            prev = cpuTotals();
+            await delay(200);
+        }
+        const current = cpuTotals();
+        const totalDelta = current.total - prev.total;
+        const idleDelta = current.idle - prev.idle;
+        // Two calls within one scheduler tick see no change: reuse the last
+        // reading and keep the older baseline so the next delta is meaningful.
+        if (totalDelta <= 0) return this._lastCpuPercent === undefined ? null : this._lastCpuPercent;
+        this._prevCpu = current;
+        const percent = (1 - idleDelta / totalDelta) * 100;
+        this._lastCpuPercent = Math.round(Math.min(100, Math.max(0, percent)) * 10) / 10;
+        return this._lastCpuPercent;
+    }
+
+    calculateEventLoopUtilization() {
+        const elu = performance.eventLoopUtilization;
+        if (typeof elu !== 'function') return { percent: 0 };
+        if (!this._prevElu) {
+            this._prevElu = elu();
+            return { percent: 0 };
+        }
+        const current = elu();
+        const delta = elu(current, this._prevElu);
+        this._prevElu = current;
+        return { percent: Math.round((delta.utilization || 0) * 10000) / 100 };
+    }
+
+    /**
+     * CPU used by this Node.js process only (not the whole system).
+     */
     async calculateCPUPercentAccurate() {
         const startTime = performance.now();
         const startUsage = process.cpuUsage();
-        await new Promise(res => setTimeout(res, 100));
-        const elapTime = performance.now() - startTime;
-        const elapUsage = process.cpuUsage(startUsage);
-        const elapUserMS = elapUsage.user / 1000;
-        const elapSystMS = elapUsage.system / 1000;
-        const cpuPercent = ((elapUserMS + elapSystMS) / (elapTime * os.cpus().length)) * 100;
-        return Math.round(cpuPercent * 100) / 100;
+        await delay(100);
+        const elapsed = performance.now() - startTime;
+        const usage = process.cpuUsage(startUsage);
+        const percent = ((usage.user + usage.system) / 1000 / (elapsed * os.cpus().length)) * 100;
+        return Math.round(percent * 100) / 100;
     }
 
     formatNetworkInterfaces(interfaces) {
         const formatted = {};
-        for (const [name, addresses] of Object.entries(interfaces)) {
+        for (const [name, addresses] of Object.entries(interfaces || {})) {
             if (!Array.isArray(addresses)) continue;
             formatted[name] = addresses
-                .filter(addr => !addr.internal)
-                .map(addr => ({
-                    address: addr.address,
-                    family: addr.family,
-                    mac: addr.mac
-                }));
+                .filter((addr) => !addr.internal)
+                .map((addr) => ({ address: addr.address, family: addr.family, mac: addr.mac }));
         }
         return formatted;
     }
@@ -252,29 +348,58 @@ class SystemHealthMonitor {
 
     checkHealthAlerts(metrics) {
         const alerts = [];
-        // Alert logic...
-        if (metrics.memory.usagePercent > 90) {
+        const threshold = this.options.memoryAlertPercent;
+        if (metrics.memory.usagePercent !== null && metrics.memory.usagePercent > threshold) {
             alerts.push({ type: 'memory', level: 'warning', message: `High system memory: ${metrics.memory.usagePercent}%` });
         }
         this.alerts = alerts;
     }
 
+    _logDir() {
+        const logging = this.options.logging;
+        if (logging && typeof logging === 'object' && logging.dir) return path.resolve(logging.dir);
+        return path.join(process.cwd(), 'logs', 'system-health');
+    }
+
     async logHealthMetrics(timestamp, metrics) {
-        // Simplified logging for this version
-        const logFile = path.join(this.logDir, `health-${this.getDateString()}.log`);
-        const logEntry = JSON.stringify({ timestamp, metrics }) + '\n';
+        if (!this.options.logging) return;
+        const dir = this._logDir();
+        const day = timestamp.slice(0, 10);
         try {
-            await fs.appendFile(logFile, logEntry, 'utf8');
-        } catch (e) { /* ignore */ }
+            await fsp.mkdir(dir, { recursive: true });
+            await fsp.appendFile(path.join(dir, `health-${day}.log`), JSON.stringify({ timestamp, metrics }) + '\n', 'utf8');
+            if (this._lastPruneDay !== day) {
+                this._lastPruneDay = day;
+                await this._pruneLogs(dir);
+            }
+        } catch (err) {
+            this.lastError = { message: `logging failed: ${err.message}`, at: new Date().toISOString() };
+        }
+    }
+
+    async _pruneLogs(dir) {
+        const logging = this.options.logging;
+        const days = (logging && typeof logging === 'object' && Number(logging.retentionDays)) || 7;
+        const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+        for (const name of await fsp.readdir(dir)) {
+            const m = name.match(/^health-(\d{4}-\d{2}-\d{2})\.log$/);
+            if (m && m[1] < cutoff) await fsp.unlink(path.join(dir, name)).catch(() => {});
+        }
     }
 
     getDateString() {
         return new Date().toISOString().split('T')[0];
     }
 
+    /**
+     * Latest sample with status. Safe to call before the first sample exists:
+     * returns { status: 'starting', alerts: [], data: null }.
+     */
     getCurrentHealth() {
         const latest = this.healthHistory[this.healthHistory.length - 1];
-        if (!latest) return null;
+        if (!latest) {
+            return { status: 'starting', alerts: [], data: null };
+        }
         return {
             status: this.alerts.length > 0 ? 'warning' : 'healthy',
             alerts: this.alerts,
@@ -282,27 +407,63 @@ class SystemHealthMonitor {
         };
     }
 
-    getHealthHistory(limit = 50) {
-        return this.healthHistory.slice(-limit);
+    /**
+     * @param {number} limit  maximum samples to return (default 50)
+     * @param {string|number|Date} [since]  only samples newer than this time
+     */
+    getHealthHistory(limit = 50, since) {
+        let list = this.healthHistory;
+        const sinceMs = since === undefined || since === null || since === '' ? NaN : new Date(since).getTime();
+        if (Number.isFinite(sinceMs)) {
+            list = list.filter((h) => Date.parse(h.timestamp) > sinceMs);
+        }
+        return list.slice(-limit);
     }
 
     /**
-     * Generate a complete HTML page with embedded client script
-     * @param {string} apiEndpoint - The endpoint where metrics are served
-     * @returns {string} HTML content
+     * Everything the dashboard needs in one object. Pass the request's
+     * `since` query value so the client only downloads new samples:
+     *
+     *   app.get('/_system-health', (req, res) =>
+     *       res.json(monitor.getHealthResponse({ since: req.query.since })));
      */
-    getSystemHealthUI(apiEndpoint = '/_system-health') {
-        // Read client script synchronously since this is usually called once or rarely
-        let clientScript = '';
-        try {
-            clientScript = fsSync.readFileSync(path.join(__dirname, 'client/system-health-client.js'), 'utf8');
-        } catch (e) {
-            console.error('Failed to read client script', e);
-            clientScript = '// Error loading client script';
-        }
+    getHealthResponse({ historyLimit = 50, since } = {}) {
+        const current = this.getCurrentHealth();
+        const latest = current.data;
+        const staleAfter = Math.max(this.options.intervalMs * 3, 15000);
+        const stale = Boolean(this._running && latest && Date.now() - Date.parse(latest.timestamp) > staleAfter);
+        return {
+            status: stale ? 'stale' : current.status,
+            alerts: current.alerts,
+            stale,
+            intervalMs: this.options.intervalMs,
+            serverTime: new Date().toISOString(),
+            error: this.lastError,
+            data: latest,
+            history: this.getHealthHistory(historyLimit, since)
+        };
+    }
 
-        return `
-<!DOCTYPE html>
+    /**
+     * A complete HTML page with the client embedded.
+     * @param {string} apiEndpoint  where getHealthResponse() is served
+     * @param {object} [clientOptions]  passed to SystemHealthClient.initMonitor
+     */
+    getSystemHealthUI(apiEndpoint = '/_system-health', clientOptions = {}) {
+        if (this._clientScript === null) {
+            try {
+                this._clientScript = fs.readFileSync(path.join(__dirname, 'client/system-health-client.js'), 'utf8');
+            } catch (e) {
+                this._clientScript = '';
+            }
+        }
+        // JSON-encode values placed inside <script>, and stop "</script" in any
+        // string from closing the tag early.
+        const safe = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+        const config = safe({ ...clientOptions, apiEndpoint: String(apiEndpoint) });
+        const script = this._clientScript.replace(/<\/script/gi, '<\\/script');
+
+        return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -314,16 +475,14 @@ class SystemHealthMonitor {
         <div id="health-dashboard-container"></div>
     </div>
     <script>
-        ${clientScript}
+${script}
     </script>
     <script>
-        window.addEventListener('load', function() {
+        window.addEventListener('load', function () {
             if (typeof SystemHealthClient !== 'undefined') {
-                SystemHealthClient.initMonitor('health-dashboard-container', {
-                    apiEndpoint: '${apiEndpoint}'
-                });
+                SystemHealthClient.initMonitor('health-dashboard-container', ${config});
             } else {
-                document.body.innerHTML = '<h1>Error: System Health Client failed to load.</h1>';
+                document.body.textContent = 'Error: System Health Client failed to load.';
             }
         });
     </script>
@@ -332,6 +491,12 @@ class SystemHealthMonitor {
     }
 }
 
-// Export Singleton
+SystemHealthMonitor.DEFAULTS = DEFAULTS;
+SystemHealthMonitor.CHART_JS_URL = CHART_JS_URL;
+SystemHealthMonitor.CHART_JS_INTEGRITY = CHART_JS_INTEGRITY;
+
+// Singleton export (unchanged public API). The class is also exposed for tests
+// and for anyone who needs more than one monitor.
 const monitor = new SystemHealthMonitor();
+monitor.SystemHealthMonitor = SystemHealthMonitor;
 module.exports = monitor;
