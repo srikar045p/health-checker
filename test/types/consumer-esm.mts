@@ -1,5 +1,5 @@
 // Compile-only checks for ES module consumers.
-import monitor, { SystemHealthMonitor, type HealthSample, type MiddlewareOptions } from '@srikarp/system-health-monitor';
+import monitor, { SystemHealthMonitor, type HealthSample, type MiddlewareOptions } from 'system-health-checker';
 
 monitor.start();
 const second = new SystemHealthMonitor();

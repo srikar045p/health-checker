@@ -59,7 +59,7 @@ jobs:
           NG_CLI_ANALYTICS: 'false'
       - name: Server
         working-directory: examples/server
-        run: npm ci && node -e "require('@srikarp/system-health-monitor')"
+        run: npm ci && node -e "require('system-health-checker')"
 
   package:
     name: Package contents

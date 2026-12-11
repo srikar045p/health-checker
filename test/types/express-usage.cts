@@ -1,6 +1,6 @@
 // The middleware must be accepted by Express's app.use() without casts.
 import express = require('express');
-import monitor = require('@srikarp/system-health-monitor');
+import monitor = require('system-health-checker');
 
 const app = express();
 app.use(monitor.middleware({ auth: { username: 'admin', password: 'secret' } }));

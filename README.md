@@ -1,8 +1,10 @@
-# System Health Monitor
+# System Health Checker
 
 A lightweight, zero-dependency Node.js package that monitors server health (CPU, memory, disk, network) and shows it on a live dashboard you can embed in any frontend.
 
-![System Health Dashboard](https://raw.githubusercontent.com/srikar045p/health-checker/main/assets/dashboard-preview.jpg)
+![System Health Dashboard](https://raw.githubusercontent.com/srikar045p/system-health-checker/main/assets/dashboard-preview.jpg)
+
+> **Moved:** this package was previously published as `@srikarp/system-health-monitor`. Replace it with `npm uninstall @srikarp/system-health-monitor && npm install system-health-checker` and change your imports to `system-health-checker`. Nothing else changes.
 
 ## Features
 
@@ -17,7 +19,7 @@ A lightweight, zero-dependency Node.js package that monitors server health (CPU,
 ## Installation
 
 ```bash
-npm install @srikarp/system-health-monitor
+npm install system-health-checker
 ```
 
 Requires Node.js 18 or later.
@@ -26,7 +28,7 @@ Requires Node.js 18 or later.
 
 ```javascript
 const express = require('express');
-const monitor = require('@srikarp/system-health-monitor');
+const monitor = require('system-health-checker');
 
 const app = express();
 
@@ -47,7 +49,7 @@ The middleware starts the monitor, passes every other request on to your routes,
 With ES modules or TypeScript:
 
 ```typescript
-import monitor, { type HealthSample } from '@srikarp/system-health-monitor';
+import monitor, { type HealthSample } from 'system-health-checker';
 ```
 
 ### Authentication
@@ -87,7 +89,7 @@ To show the dashboard inside your own app instead of the ready-made page:
 
 ```jsx
 import { useEffect, useRef } from 'react';
-import SystemHealthClient from '@srikarp/system-health-monitor/client';
+import SystemHealthClient from 'system-health-checker/client';
 
 export default function HealthDashboard() {
     const ref = useRef(null);
@@ -105,7 +107,7 @@ Full app: [`examples/react-vite`](examples/react-vite).
 
 ```typescript
 import { AfterViewInit, Component, ElementRef, OnDestroy, viewChild } from '@angular/core';
-import SystemHealthClient from '@srikarp/system-health-monitor/client';
+import SystemHealthClient from 'system-health-checker/client';
 
 @Component({ selector: 'app-health-dashboard', template: '<div #host></div>' })
 export class HealthDashboardComponent implements AfterViewInit, OnDestroy {
@@ -158,8 +160,8 @@ You need [Node.js](https://nodejs.org) 18 or later and Git. The commands below a
 ### Option 1: run the demo from this repository
 
 ```powershell
-git clone https://github.com/srikar045p/health-checker.git
-cd health-checker
+git clone https://github.com/srikar045p/system-health-checker.git
+cd system-health-checker
 npm install
 npm run demo
 ```
@@ -177,21 +179,21 @@ Stop it with `Ctrl+C`. If Windows Firewall asks whether Node.js may accept conne
 This checks the packed package, including its `files` list, before you publish.
 
 ```powershell
-cd health-checker
-npm pack                       # creates srikarp-system-health-monitor-<version>.tgz
+cd system-health-checker
+npm pack                       # creates system-health-checker-<version>.tgz
 
 cd ..
 mkdir shm-try
 cd shm-try
 npm init -y
-npm install express ..\health-checker\srikarp-system-health-monitor-2.4.0.tgz
+npm install express ..\system-health-checker\system-health-checker-2.4.0.tgz
 ```
 
 Create `server.js` in `shm-try`:
 
 ```javascript
 const express = require('express');
-const monitor = require('@srikarp/system-health-monitor');
+const monitor = require('system-health-checker');
 
 const app = express();
 app.use(monitor.middleware({ auth: { username: 'admin', password: 'test' } }));
@@ -205,7 +207,7 @@ Run `node server.js`, open http://localhost:3000/_system-health/dashboard and si
 Use two terminals. In the first, start the backend:
 
 ```powershell
-cd health-checker\examples\server
+cd system-system-health-checker\examples\server
 npm install
 npm start
 ```
@@ -213,7 +215,7 @@ npm start
 In the second, start one frontend:
 
 ```powershell
-cd health-checker\examples\react-vite    # or examples\angular
+cd system-system-health-checker\examples\react-vite    # or examples\angular
 npm install
 npm run dev                              # Angular: npm start
 ```

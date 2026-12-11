@@ -1,7 +1,7 @@
 {
-  "name": "@srikarp/system-health-monitor",
-  "version": "2.4.0",
-  "description": "Zero-dependency system health monitor for Node.js: CPU, memory, disk and network metrics with an embeddable live dashboard.",
+  "name": "system-health-checker",
+  "version": "2.5.0",
+  "description": "Health checks, system metrics and a live dashboard for Node.js. Zero dependencies. A lightweight express-status-monitor alternative with auth, TypeScript types and Windows, macOS and Linux support.",
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
@@ -51,29 +51,33 @@
     "test:types": "tsc -p test/types"
   },
   "keywords": [
-    "health",
     "health-check",
-    "monitor",
+    "healthcheck",
+    "health",
     "monitoring",
-    "system",
+    "monitor",
+    "status",
+    "status-monitor",
+    "express-status-monitor",
+    "dashboard",
     "metrics",
+    "system",
     "cpu",
     "memory",
     "disk",
-    "dashboard",
     "express",
-    "status",
-    "devops"
+    "devops",
+    "typescript"
   ],
   "author": "srikar p",
   "license": "ISC",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/srikar045p/health-checker.git"
+    "url": "git+https://github.com/srikar045p/system-health-checker.git"
   },
-  "homepage": "https://github.com/srikar045p/health-checker#readme",
+  "homepage": "https://github.com/srikar045p/system-health-checker#readme",
   "bugs": {
-    "url": "https://github.com/srikar045p/health-checker/issues"
+    "url": "https://github.com/srikar045p/system-health-checker/issues"
   },
   "engines": {
     "node": ">=18"

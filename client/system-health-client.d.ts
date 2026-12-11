@@ -1,4 +1,4 @@
-// Types for @srikarp/system-health-monitor/client (browser dashboard).
+// Types for system-health-checker/client (browser dashboard).
 
 declare const SystemHealthClient: SystemHealthClient.Client;
 

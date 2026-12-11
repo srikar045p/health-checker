@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.0
+
+### Changed
+
+- **New package name: `system-health-checker`** (previously `@srikarp/system-health-monitor`). The code and API are the same as 2.4.0. To switch, reinstall under the new name and change imports from `@srikarp/system-health-monitor` to `system-health-checker` (and `.../client` the same way).
+- The GitHub repository moved to [srikar045p/system-health-checker](https://github.com/srikar045p/system-health-checker); old links redirect.
+- npm description and keywords now describe the package's features.
+
 ## 2.4.0
 
 Developer experience release. Nothing from 2.3 is removed or changed in behaviour.

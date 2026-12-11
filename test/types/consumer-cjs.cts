@@ -1,5 +1,5 @@
 // Compile-only checks for CommonJS consumers (npm run test:types).
-import monitor = require('@srikarp/system-health-monitor');
+import monitor = require('system-health-checker');
 import http = require('http');
 
 monitor.start();

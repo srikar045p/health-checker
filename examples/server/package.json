@@ -5,7 +5,7 @@
     "start": "node server.js"
   },
   "dependencies": {
-    "@srikarp/system-health-monitor": "file:../..",
+    "system-health-checker": "file:../..",
     "express": "^4.21.2"
   }
 }
