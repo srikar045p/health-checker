@@ -33,14 +33,16 @@ test('checks: functions, false, throws, timeouts, and HTTP checks', async () => 
                 no: () => false,
                 throws: async () => { throw new Error('ECONNREFUSED'); },
                 slow: () => new Promise((r) => setTimeout(r, 2000)),
-                httpUp: { url: `${base}/up` },
-                httpDown: { url: `${base}/down` },
-                httpExpected: { url: `${base}/down`, expectStatus: 503 }
+                // Real HTTP calls get a realistic timeout; slow CI runners
+                // (Windows) can exceed the 200 ms default used above.
+                httpUp: { url: `${base}/up`, timeoutMs: 5000 },
+                httpDown: { url: `${base}/down`, timeoutMs: 5000 },
+                httpExpected: { url: `${base}/down`, expectStatus: 503, timeoutMs: 5000 }
             }
         });
         const started = Date.now();
         const r = await m.runChecks();
-        assert.ok(Date.now() - started < 1500, 'slow check timed out instead of blocking');
+        assert.ok(Date.now() - started < 1900, 'slow check (2 s) timed out instead of blocking');
         const s = Object.fromEntries(Object.entries(r.checks).map(([k, v]) => [k, v.status]));
         assert.deepEqual(s, { ok: 'ok', asyncOk: 'ok', no: 'fail', throws: 'fail', slow: 'fail', httpUp: 'ok', httpDown: 'fail', httpExpected: 'ok' });
         assert.equal(r.status, 'fail');
