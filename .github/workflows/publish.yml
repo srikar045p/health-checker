@@ -71,5 +71,5 @@ jobs:
 
       - name: Summary
         run: |
-          echo "### Published @srikarp/system-health-monitor@${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "https://www.npmjs.com/package/@srikarp/system-health-monitor/v/${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Published system-health-checker@${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://www.npmjs.com/package/system-health-checker/v/${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"

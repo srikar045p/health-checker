@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import monitor, { SystemHealthMonitor } from '@srikarp/system-health-monitor';
-import client from '@srikarp/system-health-monitor/client';
-import legacyClient from '@srikarp/system-health-monitor/client/system-health-client';
+import monitor, { SystemHealthMonitor } from 'system-health-checker';
+import client from 'system-health-checker/client';
+import legacyClient from 'system-health-checker/client/system-health-client';
 
 const require = createRequire(import.meta.url);
 
 test('ESM default export is the same singleton as require()', () => {
-    assert.equal(monitor, require('@srikarp/system-health-monitor'));
+    assert.equal(monitor, require('system-health-checker'));
     assert.equal(typeof monitor.middleware, 'function');
 });
 
@@ -24,5 +24,5 @@ test('client is importable by its short and its old path', () => {
 });
 
 test('package.json stays importable', () => {
-    assert.match(require('@srikarp/system-health-monitor/package.json').version, /^\d+\.\d+\.\d+$/);
+    assert.match(require('system-health-checker/package.json').version, /^\d+\.\d+\.\d+$/);
 });

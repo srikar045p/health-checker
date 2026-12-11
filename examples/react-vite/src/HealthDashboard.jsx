@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import SystemHealthClient from '@srikarp/system-health-monitor/client';
+import SystemHealthClient from 'system-health-checker/client';
 
 /**
  * Renders the System Health dashboard. Safe under StrictMode: the effect's

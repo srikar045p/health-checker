@@ -1,7 +1,7 @@
 // Backend shared by the React and Angular examples.
 // Start it with `npm start` in this folder, then start one of the frontends.
 const express = require('express');
-const monitor = require('@srikarp/system-health-monitor');
+const monitor = require('system-health-checker');
 
 const app = express();
 

@@ -1,4 +1,4 @@
-// Types for @srikarp/system-health-monitor (ES module entry).
+// Types for system-health-checker (ES module entry).
 import monitor from './index.js';
 
 export default monitor;

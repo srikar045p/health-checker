@@ -2,17 +2,23 @@
 
 Releases are published to npm by the **Publish to npm** GitHub Action (`.github/workflows/publish.yml`). It uses npm Trusted Publishing, so no npm token is stored in GitHub, and npm shows a provenance badge linking each version to the commit and workflow that built it.
 
+## Package name
+
+The package is published as `system-health-checker`. Versions up to 2.4.0 were published as `@srikarp/system-health-monitor`, which is deprecated and points here.
+
+The first version under a new name must be published manually (`npm login`, then `npm publish`), because npm can only add a trusted publisher to a package that already exists.
+
 ## One-time setup (npm account owner)
 
 Do this when you are ready to publish the next version: npm deletes a new trusted-publisher setup that has not been used within 2 days.
 
-1. Sign in at [npmjs.com](https://www.npmjs.com) and open [@srikarp/system-health-monitor](https://www.npmjs.com/package/@srikarp/system-health-monitor) > **Settings**.
+1. Sign in at [npmjs.com](https://www.npmjs.com) and open [system-health-checker](https://www.npmjs.com/package/system-health-checker) > **Settings**.
 2. Under **Trusted Publisher**, choose **GitHub Actions** and enter exactly (case-sensitive):
 
    | Field | Value |
    | --- | --- |
    | Organization or user | `srikar045p` |
-   | Repository | `health-checker` |
+   | Repository | `system-health-checker` |
    | Workflow filename | `publish.yml` |
    | Environment name | leave empty |
    | Allowed actions | tick **npm publish** |

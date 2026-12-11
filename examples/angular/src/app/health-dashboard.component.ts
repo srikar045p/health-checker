@@ -1,5 +1,5 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, input, viewChild } from '@angular/core';
-import SystemHealthClient from '@srikarp/system-health-monitor/client';
+import SystemHealthClient from 'system-health-checker/client';
 
 type Dashboard = ReturnType<typeof SystemHealthClient.initMonitor>;
 

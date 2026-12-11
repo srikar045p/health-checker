@@ -1,4 +1,4 @@
-// Types for @srikarp/system-health-monitor (CommonJS entry).
+// Types for system-health-checker (CommonJS entry).
 import type { IncomingMessage, ServerResponse } from 'http';
 import type SystemHealthClient = require('./client/system-health-client');
 

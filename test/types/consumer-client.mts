@@ -1,6 +1,6 @@
 // Compile-only checks for the browser client.
-import SystemHealthClient from '@srikarp/system-health-monitor/client';
-import Legacy from '@srikarp/system-health-monitor/client/system-health-client';
+import SystemHealthClient from 'system-health-checker/client';
+import Legacy from 'system-health-checker/client/system-health-client';
 
 const dashboard = SystemHealthClient.initMonitor('health', {
     apiEndpoint: '/_system-health',

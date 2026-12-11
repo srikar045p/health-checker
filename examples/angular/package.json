@@ -10,7 +10,7 @@
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
-    "@srikarp/system-health-monitor": "file:../..",
+    "system-health-checker": "file:../..",
     "rxjs": "^7.8.0",
     "tslib": "^2.8.0"
   },
