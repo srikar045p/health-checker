@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.0
+
+Accurate numbers inside containers. This is a major version because some figures change meaning; the API is otherwise compatible with 2.x.
+
+### Breaking changes
+
+- **Memory and CPU are container-scoped when a limit applies** (Linux, `scope: 'auto'`, the default). In a container with a memory limit, `memory.systemTotal` is the limit and `memory.systemUsed` is the working set; with a CPU limit, `system.cpuPercent` is relative to that limit. Host figures moved to `memory.host` and `system.hostCpuPercent`. Use `scope: 'host'` for the 2.x behaviour.
+- **Remote filesystems are no longer listed by default** (Linux). NFS, SMB, sshfs, rclone and similar mounts are skipped, because reading a hung remote mount can block a Node.js worker thread with no way to cancel it. Set `includeNetworkMounts: true` to list them again; they are read with a `df` process that is killed on timeout.
+- **Values that cannot be measured are `null` instead of `0`:** `process.eventLoopUtilization.percent` on the first sample, and `process.activeHandles` on Node versions without `process.getActiveResourcesInfo()`.
+- Memory alert messages say "container memory limit" when container-scoped. A new alert type `oom` (level `critical`) exists; code that assumed every alert has `type: 'memory'` should check `type`.
+
+### Added
+
+- Container (cgroup v1 and v2) memory limit, working set, CPU limit and CPU usage, including limits set on a parent cgroup (Kubernetes pod level). New `container` block in each sample: `cgroupVersion`, `memoryLimit`, `memoryUsed`, `memoryUsage`, `cpuLimitCores`, `cpuPercent`, `oomKills`, `oomKillsSinceStart`.
+- Critical alert when the kernel kills a process in the container for running out of memory.
+- `createMonitor(options)` creates an independent monitor without touching the shared default instance (also an ES module named export).
+- Options `scope` (`auto`, `host`, `container`) and `includeNetworkMounts`.
+- The dashboard shows the container's limits in the system panel and labels memory as "of container limit".
+- CI runs the package inside Docker containers limited to 512 MB and 1.5 CPUs (Alpine and Debian) and checks the reported limits.
+
+### Changed
+
+- Linux disk usage is read with `fs.statfs` (no `df` process). A mount that ever fails to answer within the timeout is not read again. Node.js versions without `fs.statfs` (before 18.15) still use `df`.
+
+### Migrating from 2.x
+
+1. Running on a VM or bare metal without cgroup limits: nothing changes.
+2. Running in Docker or Kubernetes: dashboards and alerts now reflect the container. If you need the old host numbers, read `memory.host` and `system.hostCpuPercent`, or set `scope: 'host'`.
+3. If you relied on NFS or SMB mounts appearing in `disk`, set `includeNetworkMounts: true`.
+4. If your code does arithmetic on `eventLoopUtilization.percent` or `activeHandles`, handle `null`.
+
 ## 2.5.0
 
 ### Changed

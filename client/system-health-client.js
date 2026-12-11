@@ -247,7 +247,16 @@
             return '<div style="margin-bottom: 10px;"><strong>' + label + ':</strong> ' + escapeHtml(value) + '</div>';
         };
         var gpu = Array.isArray(s.gpu) && s.gpu.length ? s.gpu.join(', ') : 'N/A';
+        var c = metrics.container;
+        var containerText = null;
+        if (c) {
+            var parts = ['cgroup v' + c.cgroupVersion];
+            if (typeof c.memoryLimit === 'number') parts.push(c.memoryLimit + ' MB memory limit');
+            if (typeof c.cpuLimitCores === 'number') parts.push(c.cpuLimitCores + ' CPU limit');
+            containerText = parts.join(', ');
+        }
         infoEl.innerHTML =
+            (containerText ? row('Container', containerText) : '') +
             row('OS', s.platform + ' ' + ((s.osInfo && s.osInfo.raw) || '')) +
             row('Hostname', s.hostname) +
             row('Uptime', s.uptimeFormatted) +
@@ -303,6 +312,9 @@
             });
             if (metrics.memory && typeof metrics.memory.systemTotal === 'number') {
                 this.charts.memory.options.scales.y.max = mb(metrics.memory.systemTotal);
+                this.charts.memory.data.datasets[0].label = metrics.memory.scope === 'container'
+                    ? 'Used memory (GB, of container limit)'
+                    : 'Used memory (GB)';
             }
             this.charts.memory.update('none');
         }

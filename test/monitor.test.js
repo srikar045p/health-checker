@@ -87,9 +87,10 @@ test('collects a complete, sane sample on this OS', async () => {
     else assert.ok(s.net && s.net.rx_sec >= 0 && s.net.tx_sec >= 0);
 });
 
-test('Linux memory usage matches MemAvailable, not MemFree', { skip: process.platform !== 'linux' }, async () => {
-    const m = new SystemHealthMonitor();
+test('Linux host memory usage matches MemAvailable, not MemFree', { skip: process.platform !== 'linux' }, async () => {
+    const m = new SystemHealthMonitor().configure({ scope: 'host' });
     const sample = await m.getDetailedHealthMetrics();
+    assert.equal(sample.memory.scope, 'host');
     const info = fs.readFileSync('/proc/meminfo', 'utf8');
     const kb = (k) => Number(info.match(new RegExp(`${k}:\\s+(\\d+)`))[1]);
     const expected = Math.round((1 - kb('MemAvailable') / kb('MemTotal')) * 100);
@@ -207,4 +208,66 @@ test('memory alert fires only above the configured threshold', () => {
     assert.equal(m.alerts.length, 0);
     m.checkHealthAlerts({ memory: { usagePercent: 81 } });
     assert.equal(m.alerts.length, 1);
+});
+
+test('createMonitor returns an independent, configured, stopped monitor', () => {
+    const { createMonitor } = require('../index');
+    const a = createMonitor({ intervalMs: 1234 });
+    const b = createMonitor();
+    assert.notEqual(a, b);
+    assert.equal(a.options.intervalMs, 1234);
+    assert.equal(b.options.intervalMs, 4000);
+    assert.equal(a.monitoringInterval, null);
+});
+
+function fakeContainer(overrides = {}) {
+    return {
+        cgroupVersion: 2, memoryLimit: 512, memoryUsed: 480, memoryUsage: 500,
+        cpuLimitCores: 1.5, cpuPercent: 40, oomKills: 0, oomKillsSinceStart: 0, ...overrides
+    };
+}
+
+test('scope auto: a container memory limit below host RAM becomes the memory total', async () => {
+    const m = new SystemHealthMonitor();
+    m.sampleContainer = async () => fakeContainer();
+    const d = await m.getDetailedHealthMetrics();
+    assert.equal(d.memory.scope, 'container');
+    assert.equal(d.memory.systemTotal, 512);
+    assert.equal(d.memory.systemUsed, 480);
+    assert.equal(d.memory.usagePercent, 94);
+    assert.ok(d.memory.host.total > 0);
+    assert.equal(d.system.cpuScope, 'container');
+    assert.equal(d.system.cpuPercent, 40);
+    assert.equal(d.system.cpuLimitCores, 1.5);
+    assert.equal(d.container.memoryLimit, 512);
+    m.checkHealthAlerts(d);
+    assert.match(m.alerts[0].message, /container memory limit: 94%/);
+});
+
+test('scope host ignores container limits; no limits means no container block', async () => {
+    const m = new SystemHealthMonitor().configure({ scope: 'host' });
+    m.sampleContainer = async () => fakeContainer();
+    const d = await m.getDetailedHealthMetrics();
+    assert.equal(d.memory.scope, 'host');
+    assert.equal(d.system.cpuScope, 'host');
+
+    const n = new SystemHealthMonitor();
+    n.sampleContainer = async () => fakeContainer({ memoryLimit: null, cpuLimitCores: null });
+    const e = await n.getDetailedHealthMetrics();
+    assert.equal(e.memory.scope, 'host');
+    assert.equal(e.container, null);
+});
+
+test('OOM kills since start raise a critical alert', async () => {
+    const m = new SystemHealthMonitor();
+    m.sampleContainer = async () => fakeContainer({ memoryUsed: 100, oomKills: 5, oomKillsSinceStart: 2 });
+    const d = await m.getDetailedHealthMetrics();
+    m.checkHealthAlerts(d);
+    assert.deepEqual(m.alerts.map((a) => [a.type, a.level]), [['oom', 'critical']]);
+});
+
+test('unmeasurable values are null, not 0', async () => {
+    const m = new SystemHealthMonitor();
+    const d = await m.getDetailedHealthMetrics();
+    assert.equal(d.process.eventLoopUtilization.percent, null, 'first sample has no ELU yet');
 });

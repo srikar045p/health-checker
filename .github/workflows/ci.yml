@@ -29,6 +29,23 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  containers:
+    name: Container limits (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alpine (busybox), 512 MB and 1.5 CPUs
+        run: >
+          docker run --rm --memory=512m --cpus=1.5
+          -e EXPECT_MEMORY_MB=512 -e EXPECT_CPUS=1.5
+          -v "$PWD":/app -w /app node:22-alpine
+          node test/container-check.js
+      - name: Debian, 512 MB and 1.5 CPUs, full test suite
+        run: >
+          docker run --rm --memory=512m --cpus=1.5
+          -v "$PWD":/app -w /app node:22
+          sh -c "npm ci && npm test"
+
   types:
     name: TypeScript types
     runs-on: ubuntu-latest

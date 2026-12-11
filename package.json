@@ -1,7 +1,7 @@
 {
   "name": "system-health-checker",
-  "version": "2.5.0",
-  "description": "Health checks, system metrics and a live dashboard for Node.js. Zero dependencies. A lightweight express-status-monitor alternative with auth, TypeScript types and Windows, macOS and Linux support.",
+  "version": "3.0.0",
+  "description": "Health checks, system metrics and a live dashboard for Node.js. Container-aware (Docker, Kubernetes), zero dependencies. A lightweight express-status-monitor alternative with auth, TypeScript types and Windows, macOS and Linux support.",
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
@@ -46,7 +46,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js test/middleware.test.js test/esm.test.mjs",
+    "test": "node --test test/parsers.test.js test/run.test.js test/monitor.test.js test/client.test.js test/middleware.test.js test/cgroup.test.js test/esm.test.mjs",
     "demo": "node demo/server.js",
     "test:types": "tsc -p test/types"
   },
@@ -67,7 +67,10 @@
     "disk",
     "express",
     "devops",
-    "typescript"
+    "typescript",
+    "docker",
+    "kubernetes",
+    "cgroup"
   ],
   "author": "srikar p",
   "license": "ISC",

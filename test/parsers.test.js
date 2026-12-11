@@ -146,3 +146,44 @@ test('Windows netstat -e', () => {
     assert.deepEqual(p.parseNetstatE(out), { rx: 1234567890, tx: 987654321 });
     assert.equal(p.parseNetstatE('garbage'), null);
 });
+
+test('selectMounts: local disks kept; pseudo, snap and network mounts dropped unless asked', () => {
+    const entries = p.parseMountEntries([
+        '/dev/sda1 / ext4 rw 0 0',
+        'proc /proc proc rw 0 0',
+        'tmpfs /run tmpfs rw 0 0',
+        '/dev/loop0 /snap/core/1 squashfs ro 0 0',
+        'server:/export /mnt/nfs nfs4 rw 0 0',
+        'remote: /mnt/cloud fuse.rclone rw 0 0',
+        '/dev/sdb1 /mnt/My\\040Data xfs rw 0 0',
+        'cgroup2 /sys/fs/cgroup cgroup2 rw 0 0'
+    ].join('\n'));
+    const def = p.selectMounts(entries);
+    assert.deepEqual(def.local.map((e) => e.mount), ['/', '/mnt/My Data']);
+    assert.deepEqual(def.network, []);
+    const all = p.selectMounts(entries, { includeNetworkMounts: true });
+    assert.deepEqual(all.network.map((e) => e.mount), ['/mnt/nfs', '/mnt/cloud']);
+});
+
+test('statfsToRow matches df arithmetic (Use% rounds up)', () => {
+    const row = p.statfsToRow({ source: '/dev/sda1', mount: '/' }, { bsize: 4096, blocks: 1000, bfree: 300, bavail: 250 });
+    assert.equal(row.totalKB, 4000);
+    assert.equal(row.usedKB, 2800);
+    assert.equal(row.availKB, 1000);
+    assert.equal(row.usagePercent, Math.ceil((2800 * 100) / 3800));
+    assert.deepEqual(p.rowsToDisks([row, { ...row, mount: '/etc/hosts' }]).map((d) => d.mount), ['/']);
+});
+
+test('statfs disks agree with df on this machine', { skip: process.platform !== 'linux' }, async () => {
+    const fsMod = require('fs');
+    if (typeof fsMod.statfs !== 'function') return;
+    const { execFileSync } = require('child_process');
+    const linux = new (require('../lib/platform/linux').LinuxMonitor)();
+    const viaStatfs = await linux.getDiskUsage({ timeoutMs: 2500 });
+    const viaDf = p.linuxDisks(execFileSync('df', ['-kP']).toString(), fsMod.readFileSync('/proc/self/mounts', 'utf8'));
+    for (const d of viaStatfs) {
+        const match = viaDf.find((x) => x.mount === d.mount);
+        assert.ok(match, `${d.mount} missing from df`);
+        assert.ok(Math.abs(match.total - d.total) <= Math.max(0.01, d.total * 0.01), `${d.mount} total ${d.total} vs ${match.total}`);
+    }
+});

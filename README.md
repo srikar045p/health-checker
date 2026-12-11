@@ -10,6 +10,7 @@ A lightweight, zero-dependency Node.js package that monitors server health (CPU,
 
 - **One line to add:** `app.use(monitor.middleware({ auth }))` serves a JSON endpoint and a dashboard page, with authentication built in.
 - **Cross-platform:** Linux (including Alpine), macOS and Windows, tested on all three in CI.
+- **Container-aware:** inside Docker or Kubernetes, memory and CPU are measured against the container's limits, and out-of-memory kills raise an alert.
 - **Accurate memory:** "used" excludes reclaimable cache, so it matches what `free` and Task Manager call available.
 - **Safe to embed:** every OS command has a timeout, collections never overlap, and the monitor never crashes or holds open your process.
 - **Zero runtime dependencies.** The dashboard loads a pinned Chart.js version with an integrity hash, or a copy you host yourself.
@@ -257,6 +258,8 @@ Run the test suite with `npm test` (and `npm run test:types` for the TypeScript 
 | `intervalMs` | `4000` | Time between samples, in ms. |
 | `commandTimeoutMs` | `2500` | Timeout for each OS command. A command that exceeds it is killed and the previous value is reused. |
 | `diskRefreshMs` | `10000` | How often disk usage is re-read. |
+| `scope` | `auto` | `auto` uses container (cgroup) limits when the process has them; `host` always reports the whole machine; `container` prefers cgroup figures. See [Containers](#containers-docker-kubernetes). |
+| `includeNetworkMounts` | `false` | Linux: also list NFS, SMB and other remote mounts. They are read with a `df` process that is killed on timeout. |
 | `historySize` | `1000` | Samples kept in memory. |
 | `memoryAlertPercent` | `90` | Memory usage that raises a warning. |
 | `networkExclude` | loopback, Docker, Kubernetes and VPN interfaces | RegExp of interface names to leave out of network traffic. |
@@ -274,7 +277,12 @@ Use `monitor.configure(options)` to change options without starting.
 | `getSystemHealthUI(apiEndpoint, clientOptions)` | Complete HTML page with the dashboard. |
 | `stop()` | Stops collecting. |
 
-Need more than one monitor? `new monitor.SystemHealthMonitor()` (or `import { SystemHealthMonitor }`).
+Need more than one monitor, or don't want the shared default instance? Use `createMonitor(options)`; it returns an independent monitor that is not started yet:
+
+```javascript
+const { createMonitor } = require('system-health-checker');
+const monitor = createMonitor({ intervalMs: 2000 }).start();
+```
 
 ### Dashboard client: `SystemHealthClient.initMonitor(target, options)`
 
@@ -290,20 +298,28 @@ Need more than one monitor? `new monitor.SystemHealthMonitor()` (or `import { Sy
 | `chartJsUrl` | pinned jsDelivr URL | Self-hosted Chart.js 4 URL for offline or strict-CSP sites, or `null` if your page already loads Chart.js. |
 | `chartColors` | | Hex colors, for example `{ cpu: '#ff0000' }`. |
 
+## Containers (Docker, Kubernetes)
+
+Inside a container, the host's RAM and CPU count are misleading: a pod with a 512 MB limit is killed at 512 MB even if the node has 64 GB free. On Linux the monitor reads the container's cgroup (v1 or v2, including limits set on a Kubernetes pod's parent cgroup):
+
+- **Memory:** when a memory limit is set, `memory.systemTotal` is the limit and `memory.systemUsed` is the working set (usage minus reclaimable file cache), the same figure `docker stats` and `kubectl top` show. `memory.scope` is `"container"`; the whole machine is still in `memory.host`.
+- **CPU:** when a CPU limit is set, `system.cpuPercent` is the share of that limit in use (100% means the container is being throttled at its limit). `system.cpuLimitCores` is the limit, for example `1.5`; `system.hostCpuPercent` is the whole machine.
+- **Out-of-memory kills:** `container.oomKills` counts them, and a kill after monitoring starts raises a critical alert.
+
+Set `scope: 'host'` to keep reporting the whole machine.
+
 ## Metrics collected
 
 | Metric | Linux | macOS | Windows |
 | :--- | :--- | :--- | :--- |
-| CPU usage (whole system) | `os.cpus()` | `os.cpus()` | `os.cpus()` |
-| Memory | `/proc/meminfo` (MemAvailable) | `vm_stat` | `os` module |
-| Disk usage | `df -kP` + `/proc/self/mounts` | `df -kP` | PowerShell `Get-CimInstance` (WMIC fallback) |
+| CPU usage | cgroup `cpu.stat` with a CPU limit, else `os.cpus()` | `os.cpus()` | `os.cpus()` |
+| Memory | cgroup with a memory limit, else `/proc/meminfo` (MemAvailable) | `vm_stat` | `os` module |
+| Disk usage | `fs.statfs` per local mount (remote mounts opt-in) | `df -kP` | PowerShell `Get-CimInstance` (WMIC fallback) |
 | Network traffic | `/proc/net/dev` | Not yet (`null`) | `netstat -e` |
 | GPU name | `lspci` (once) | `system_profiler` (once) | PowerShell `Get-CimInstance` (once) |
 | Process, event loop | Node APIs | Node APIs | Node APIs |
 
-Memory values are in MB; disk values in GB; network speeds in bytes per second.
-
-Inside Docker or Kubernetes, memory and CPU currently show the host's totals, not the container's limits. Container-aware numbers are planned for v3.0.
+Memory values are in MB; disk values in GB; network speeds in bytes per second. A value the platform cannot measure is `null`, never `0`.
 
 ## Changelog
 
