@@ -6,6 +6,11 @@ const http = require('http');
 const { RequestTracker, percentile } = require('../lib/requests');
 const { createMonitor } = require('../index');
 
+const NODE_MAJOR = Number(process.versions.node.split('.')[0]);
+// fastify@5 and @koa/router@15 (dev dependencies) require Node 20 or later.
+const FRAMEWORKS_SKIP = NODE_MAJOR < 20 ? 'fastify 5 and @koa/router 15 need Node 20+' : false;
+
+
 async function listen(server) {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     return `http://127.0.0.1:${server.address().port}`;
@@ -120,7 +125,7 @@ test('trackRequests() standalone middleware', async () => {
     assert.equal(m.requests.takeWindow().routes[0].route, '/items/:id');
 });
 
-test('Fastify plugin: endpoint with auth, route templates, errors, 404s', async () => {
+test('Fastify plugin: endpoint with auth, route templates, errors, 404s', { skip: FRAMEWORKS_SKIP }, async () => {
     const fastify = require('fastify')();
     const m = createMonitor();
     fastify.register(m.fastify({ auth: { token: 't' }, autoStart: false }));
@@ -144,7 +149,7 @@ test('Fastify plugin: endpoint with auth, route templates, errors, 404s', async 
     }
 });
 
-test('Koa middleware: prefixed router templates, thrown errors, own endpoint', async () => {
+test('Koa middleware: prefixed router templates, thrown errors, own endpoint', { skip: FRAMEWORKS_SKIP }, async () => {
     const Koa = require('koa');
     const Router = require('@koa/router');
     const m = createMonitor();

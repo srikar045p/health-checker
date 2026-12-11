@@ -5,6 +5,11 @@ const assert = require('node:assert/strict');
 const http = require('http');
 const { createMonitor } = require('../index');
 
+const NODE_MAJOR = Number(process.versions.node.split('.')[0]);
+// fastify@5 and @koa/router@15 (dev dependencies) require Node 20 or later.
+const FRAMEWORKS_SKIP = NODE_MAJOR < 20 ? 'fastify 5 and @koa/router 15 need Node 20+' : false;
+
+
 async function serve(handler, fn) {
     const server = http.createServer(handler);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -130,7 +135,7 @@ test('probes are not counted as application requests', async () => {
     });
 });
 
-test('Fastify and Koa adapters serve probes too', async () => {
+test('Fastify and Koa adapters serve probes too', { skip: FRAMEWORKS_SKIP }, async () => {
     const m = createMonitor({ checks: { db: () => false } });
     const fastify = require('fastify')();
     fastify.register(m.fastify({ auth: false, autoStart: false, probes: true }));
